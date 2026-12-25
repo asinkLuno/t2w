@@ -14,9 +14,7 @@
       {
         "title": "t2w",
         "width": 800,
-        "height": 600,
-        "minWidth": 520,
-        "minHeight": 440
+        "height": 600
       }
     ],
     "security": {

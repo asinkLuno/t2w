@@ -1,17 +1,7 @@
-# t2w
+# Tauri + React + Typescript
 
-离线翻译桌面应用：文本翻译与拍照识图翻译，翻译由本机运行的 [Hy-MT2-1.8B](https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT2-1.8B-GGUF) 完成，不上传任何内容。
+This template should help get you started developing with Tauri, React and Typescript in Vite.
 
-首次启动时应用会从 ModelScope 下载模型（约 1.1 GB），之后可完全离线使用。
+## Recommended IDE Setup
 
-## 开发
-
-```sh
-bun install
-bun run tauri dev
-```
-
-## 功能
-
-- 文本翻译：输入文字，选择目标语言，翻译结果可一键复制。支持 Hy-MT2 的全部 38 种语言。
-- 拍照翻译：拍照或选择图片，识别图中文字并翻译（界面已就绪，识别后端开发中）。
+- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
