@@ -15,7 +15,10 @@ pub struct BlankLanguage;
 
 impl fmt::Display for BlankLanguage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "target_lang must be a full language name, e.g. \"Japanese\"")
+        write!(
+            f,
+            "target_lang must be a full language name, e.g. \"Japanese\""
+        )
     }
 }
 

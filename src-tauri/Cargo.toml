@@ -24,15 +24,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 llama-cpp-2 = "0.1.161"
 thiserror = "2"
-# Model downloads (src/models.rs). `rustls` rather than the default native TLS
+# Model downloads (src/model.rs). `rustls` rather than the default native TLS
 # keeps the same features building for mobile without openssl-sys.
-reqwest = { version = "0.13", default-features = false, features = [
-  "rustls",
-  "http2",
-  "charset",
-  "stream",
-] }
-sha2 = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+resumable-download = { git = "https://github.com/asinkLuno/resumable-download", tag = "v0.1.0" }
+# `tokio::task::AbortHandle` for cancelling the model download.
+tokio = { version = "1", features = ["rt"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
