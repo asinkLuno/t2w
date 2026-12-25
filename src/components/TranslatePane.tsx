@@ -39,13 +39,6 @@ export function TranslatePane({ target, ready }: { target: Language; ready: bool
         <Textarea
           value={source}
           onChange={(e) => setSource(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-              e.preventDefault();
-              translate();
-            }
-          }}
-          placeholder="输入要翻译的文字"
           aria-label="原文"
           className="h-full min-h-40 resize-none text-base leading-relaxed"
         />
@@ -59,7 +52,7 @@ export function TranslatePane({ target, ready }: { target: Language; ready: bool
       </div>
       <div className="flex items-center justify-between">
         <span className="text-sm text-muted-foreground">
-          已输入 {source.length} 字，按 Ctrl + Enter 翻译
+          已输入 {source.length} 字
         </span>
         <div className="flex gap-2">
           {result && (
