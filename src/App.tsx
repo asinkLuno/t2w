@@ -1,51 +1,53 @@
 import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Toaster } from "@/components/ui/sonner";
+import { ModelBar } from "@/components/ModelBar";
+import { PhotoPane } from "@/components/PhotoPane";
+import { TranslatePane } from "@/components/TranslatePane";
+import { LANGUAGES, type Language } from "@/lib/languages";
+import { useModel } from "@/lib/model";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
-
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+export default function App() {
+  const [target, setTarget] = useState<Language>("English");
+  const model = useModel();
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
+    <Tabs defaultValue="text" className="flex h-screen flex-col">
+      <div className="flex items-center justify-between gap-4 border-b px-4 py-2">
+        <TabsList>
+          <TabsTrigger value="text">文本翻译</TabsTrigger>
+          <TabsTrigger value="photo">拍照翻译</TabsTrigger>
+        </TabsList>
+        <div className="flex items-center gap-2">
+          <Label htmlFor="target" className="text-muted-foreground">
+            译成
+          </Label>
+          <Select value={target} onValueChange={(v) => setTarget(v as Language)}>
+            <SelectTrigger id="target" className="w-32">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {LANGUAGES.map(([name, chinese]) => (
+                <SelectItem key={name} value={name}>
+                  {chinese}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
 
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+      <TabsContent value="text" className="min-h-0 flex-1 p-4">
+        <TranslatePane target={target} ready={model.status?.state === "ready"} />
+      </TabsContent>
+      <TabsContent value="photo" className="min-h-0 flex-1 p-4">
+        <PhotoPane target={target} />
+      </TabsContent>
+
+      <ModelBar model={model} />
+      <Toaster position="top-center" />
+    </Tabs>
   );
 }
-
-export default App;

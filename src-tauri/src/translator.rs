@@ -3,11 +3,11 @@
 use std::{num::NonZeroU32, path::Path};
 
 use llama_cpp_2::{
+    LlamaCppError,
     context::params::LlamaContextParams,
+    llama_backend::LlamaBackend,
     model::{LlamaModel, params::LlamaModelParams},
     sampling::LlamaSampler,
-    llama_backend::LlamaBackend,
-    LlamaCppError,
 };
 
 use crate::prompt::{self, TargetLang};
@@ -56,11 +56,15 @@ impl Translator {
     /// [`TranslateError::Unfinished`] if generation hits `MAX_NEW_TOKENS` without stopping.
     pub fn translate(&self, target: &TargetLang, source: &str) -> Result<String, TranslateError> {
         let params = LlamaContextParams::default().with_n_ctx(NonZeroU32::new(N_CTX));
-        let mut ctx = self.model.new_context(&self.backend, params).map_err(LlamaCppError::from)?;
-        let prompt = self
+        let mut ctx = self
             .model
-            .vocab()
-            .tokenize(prompt::chat_prompt(target, source).as_bytes(), false, true);
+            .new_context(&self.backend, params)
+            .map_err(LlamaCppError::from)?;
+        let prompt = self.model.vocab().tokenize(
+            prompt::chat_prompt(target, source).as_bytes(),
+            false,
+            true,
+        );
         generate(&self.model, &mut ctx, &prompt)
     }
 }
@@ -81,7 +85,9 @@ fn generate(
 
     let mut batch = llama_cpp_2::llama_batch::LlamaBatch::new(prompt.len() + 1, 1);
     for (pos, token) in prompt.iter().enumerate() {
-        batch.add(*token, pos as i32, &[0], pos == prompt.len() - 1).map_err(LlamaCppError::from)?;
+        batch
+            .add(*token, pos as i32, &[0], pos == prompt.len() - 1)
+            .map_err(LlamaCppError::from)?;
     }
     ctx.decode(&mut batch).map_err(LlamaCppError::from)?;
 
@@ -93,7 +99,9 @@ fn generate(
         }
         output.extend(vocab.token_to_piece(token, false, None));
         batch.clear();
-        batch.add(token, (prompt.len() + step) as i32, &[0], true).map_err(LlamaCppError::from)?;
+        batch
+            .add(token, (prompt.len() + step) as i32, &[0], true)
+            .map_err(LlamaCppError::from)?;
         ctx.decode(&mut batch).map_err(LlamaCppError::from)?;
     }
     Err(TranslateError::Unfinished)
@@ -105,7 +113,9 @@ fn sample(
 ) -> llama_cpp_2::token::LlamaToken {
     let mut candidates = ctx.token_data_array();
     candidates.apply_sampler(sampler);
-    candidates.selected_token().expect("sampler always selects a token")
+    candidates
+        .selected_token()
+        .expect("sampler always selects a token")
 }
 
 #[cfg(test)]
@@ -120,9 +130,15 @@ mod tests {
         let translator = Translator::load(Path::new(&path)).unwrap();
         let started = std::time::Instant::now();
         let output = translator
-            .translate(&TargetLang::new("Simplified Chinese").unwrap(), "The weather is nice today.")
+            .translate(
+                &TargetLang::new("Simplified Chinese").unwrap(),
+                "The weather is nice today.",
+            )
             .unwrap();
         eprintln!("translated in {:?}: {output}", started.elapsed());
-        assert!(output.contains("天气"), "expected a translation, got {output:?}");
+        assert!(
+            output.contains("天气"),
+            "expected a translation, got {output:?}"
+        );
     }
 }
