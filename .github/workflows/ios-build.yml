@@ -10,7 +10,9 @@ concurrency:
 jobs:
   build-ios:
     name: Build iOS (.ipa, unsigned)
-    runs-on: macos-latest
+    # macos-latest (arm64) jobs sit in GitHub's queue and get cancelled after 15 min
+    # (actions/runner#4833); Intel runners cross-compile aarch64-apple-ios just the same.
+    runs-on: macos-15-intel
     timeout-minutes: 60
 
     steps:
