@@ -3,8 +3,6 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Loader2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { FavoriteLanguages } from "@/components/FavoriteLanguages";
-import { type Language } from "@/lib/languages";
 import type { Model } from "@/lib/model";
 
 const size = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
@@ -74,15 +72,7 @@ function ModelSection({ model }: { model: Model }) {
   );
 }
 
-export function SettingsPane({
-  model,
-  favorites,
-  toggle,
-}: {
-  model: Model;
-  favorites: Set<Language>;
-  toggle: (lang: Language) => void;
-}) {
+export function SettingsPane({ model }: { model: Model }) {
   const [version, setVersion] = useState<string | null>(null);
 
   useEffect(() => {
@@ -92,7 +82,6 @@ export function SettingsPane({
   return (
     <div className="h-full overflow-y-auto">
       <ModelSection model={model} />
-      <FavoriteLanguages favorites={favorites} toggle={toggle} />
       <section className="px-4 py-4">
         <h2 className="mb-2 text-sm font-medium">关于</h2>
         <div className="flex items-center justify-between text-sm">

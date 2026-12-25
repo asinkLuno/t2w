@@ -30,6 +30,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 resumable-download = { git = "https://github.com/asinkLuno/resumable-download", tag = "v0.1.0" }
 # `tokio::task::AbortHandle` for cancelling the model download.
 tokio = { version = "1", features = ["rt"] }
+tauri-plugin-clipboard-manager = "2.5.0"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

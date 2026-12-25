@@ -4,14 +4,15 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import { languageName, type Language } from "@/lib/languages";
+import { languageLabel, type Language } from "@/lib/languages";
 
 export function PhotoPane({ target }: { target: Language }) {
   const [image, setImage] = useState<{ url: string; name: string } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
 
-  // Object URLs live until revoked, and the pane unmounts when its tab hides —
-  // drop the previous one whenever the image changes or the pane goes away.
+  // Object URLs live until revoked. forceMount keeps this pane mounted while
+  // its tab is hidden, so the cleanup fires when the image is replaced or the
+  // app itself tears the pane down — never on a mere tab switch.
   useEffect(() => () => {
     if (image) URL.revokeObjectURL(image.url);
   }, [image]);
@@ -43,7 +44,7 @@ export function PhotoPane({ target }: { target: Language }) {
             </div>
             <Textarea
               readOnly
-              placeholder={`图中文字的${languageName(target)}译文`}
+              placeholder={`图中文字的${languageLabel(target)}译文`}
               aria-label="译文"
               className="h-full min-h-40 resize-none text-base leading-relaxed"
             />
@@ -67,7 +68,7 @@ export function PhotoPane({ target }: { target: Language }) {
           <CardContent className="flex flex-col items-center gap-3 text-center">
             <CameraIcon className="size-10 text-muted-foreground" />
             <p className="text-muted-foreground">
-              拍下路牌、菜单或文档，识别其中的文字并翻译成{languageName(target)}
+              拍下路牌、菜单或文档，识别其中的文字并翻译成{languageLabel(target)}
             </p>
             <Button onClick={() => picker.current?.click()}>拍照或选择图片</Button>
             <span className="text-sm text-muted-foreground">也可以把图片拖到这里</span>

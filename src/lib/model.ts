@@ -45,10 +45,12 @@ export function useModel() {
     };
   }, [refresh]);
 
-  // A downloaded model is loaded as soon as the app sees it, so translating works from the first try.
+  // A downloaded model is loaded as soon as the app sees it, so translating works
+  // from the first try; the dep is the primitive state name, not the status object,
+  // so download-progress ticks don't re-run this.
   useEffect(() => {
     if (status?.state === "installed" && loadError === null) load();
-  }, [status, loadError, load]);
+  }, [status?.state, loadError, load]);
 
   const download = useCallback(async () => {
     try {
@@ -61,7 +63,9 @@ export function useModel() {
 
   const cancel = useCallback(() => invoke<boolean>("model_cancel"), []);
 
-  return { status, loadError, download, cancel, retryLoad: () => setLoadError(null) };
+
+  const retryLoad = useCallback(() => setLoadError(null), []);
+  return { status, loadError, download, cancel, retryLoad };
 }
 
 export type Model = ReturnType<typeof useModel>;

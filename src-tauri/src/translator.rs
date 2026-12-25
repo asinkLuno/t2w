@@ -54,7 +54,12 @@ impl Translator {
     ///
     /// [`LlamaCppError`] for llama.cpp failures (including a prompt longer than `N_CTX`),
     /// [`TranslateError::Unfinished`] if generation hits `MAX_NEW_TOKENS` without stopping.
-    pub fn translate(&self, target: &TargetLang, source: &str) -> Result<String, TranslateError> {
+    pub fn translate(
+        &self,
+        target: &TargetLang,
+        source: &str,
+        on_piece: impl FnMut(&str),
+    ) -> Result<(), TranslateError> {
         let params = LlamaContextParams::default().with_n_ctx(NonZeroU32::new(N_CTX));
         let mut ctx = self
             .model
@@ -65,7 +70,7 @@ impl Translator {
             false,
             true,
         );
-        generate(&self.model, &mut ctx, &prompt)
+        generate(&self.model, &mut ctx, &prompt, on_piece)
     }
 }
 
@@ -73,7 +78,8 @@ fn generate(
     model: &LlamaModel,
     ctx: &mut llama_cpp_2::context::LlamaContext<'_>,
     prompt: &[llama_cpp_2::token::LlamaToken],
-) -> Result<String, TranslateError> {
+    mut on_piece: impl FnMut(&str),
+) -> Result<(), TranslateError> {
     let vocab = model.vocab();
     let mut sampler = LlamaSampler::chain_simple([
         LlamaSampler::penalties(model.n_vocab(), N_CTX as i32, REPEAT_PENALTY, 0.0, 0.0),
@@ -91,14 +97,28 @@ fn generate(
     }
     ctx.decode(&mut batch).map_err(LlamaCppError::from)?;
 
-    let mut output = Vec::new();
+    let mut output: Vec<u8> = Vec::new();
+    let mut sent = 0usize;
     for step in 0..MAX_NEW_TOKENS {
         let token = sample(ctx, &mut sampler);
         if vocab.is_eog(token) {
-            return Ok(String::from_utf8_lossy(&output).trim().to_owned());
+            if output.len() > sent {
+                on_piece(&String::from_utf8_lossy(&output[sent..]));
+            }
+            return Ok(());
         }
         output.extend(vocab.token_to_piece(token, false, None));
         batch.clear();
+        // 只发已完成 UTF-8 的前缀：多字节字符拆在两个 token 里时，等补齐再发。
+        let complete = match std::str::from_utf8(&output) {
+            Ok(_) => output.len(),
+            Err(e) => e.valid_up_to(),
+        };
+        if complete > sent {
+            let piece = std::str::from_utf8(&output[sent..complete]).unwrap();
+            on_piece(if sent == 0 { piece.trim_start() } else { piece });
+            sent = complete;
+        }
         batch
             .add(token, (prompt.len() + step) as i32, &[0], true)
             .map_err(LlamaCppError::from)?;
