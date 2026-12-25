@@ -4,9 +4,9 @@ mod translator;
 
 use std::sync::Mutex;
 
-use model::{ModelDownload, model_cancel, model_download, model_load, model_status};
+use model::{ModelDownload, model_cancel, model_download, model_load, model_remove, model_status};
 use prompt::TargetLang;
-use tauri::{ipc::Channel, State};
+use tauri::{State, ipc::Channel};
 use translator::Translator;
 
 /// The loaded translation model, shared by every command.
@@ -45,6 +45,7 @@ pub fn run() {
             model_status,
             model_download,
             model_cancel,
+            model_remove,
             model_load
         ])
         .run(tauri::generate_context!())

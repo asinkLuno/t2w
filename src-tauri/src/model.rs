@@ -1,7 +1,7 @@
 //! Fetching the Hy-MT2 GGUF from ModelScope and keeping it in memory.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::Duration,
 };
@@ -137,6 +137,20 @@ pub fn model_cancel(download: State<'_, ModelDownload>) -> bool {
     }
 }
 
+/// Deletes the downloaded model and any partial download, unloading it from
+/// memory first. Succeeds when there was nothing to delete.
+#[tauri::command(async)]
+pub async fn model_remove(app: AppHandle) -> Result<(), String> {
+    if app.state::<ModelDownload>().0.lock().unwrap().is_some() {
+        return Err("download in progress; pause it first".into());
+    }
+    // Unload before unlinking: llama.cpp keeps the GGUF mapped, and Windows
+    // refuses to delete a file that is still mapped.
+    *app.state::<Engine>().0.lock().unwrap() = None;
+    let dir = model_dir(&app);
+    clear_models(&dir).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
 /// Loads the downloaded model into memory. No-op when already loaded.
 #[tauri::command]
 pub async fn model_load(app: AppHandle) -> Result<(), String> {
@@ -159,12 +173,30 @@ async fn load_into(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn model_path(app: &AppHandle) -> PathBuf {
+fn model_dir(app: &AppHandle) -> PathBuf {
     app.path()
         .app_data_dir()
         .expect("the app identifier resolves to a data directory")
         .join("models")
-        .join(FILE)
+}
+
+fn model_path(app: &AppHandle) -> PathBuf {
+    model_dir(app).join(FILE)
+}
+
+/// Removes the GGUF and its `.part` twin from `dir`, sparing everything
+/// else. Missing files are not errors, so clearing twice is harmless.
+fn clear_models(dir: &Path) -> std::io::Result<()> {
+    let gguf = dir.join(FILE);
+    let part = part_path(&gguf);
+    for path in [gguf, part] {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 fn url() -> String {
@@ -188,4 +220,29 @@ fn client() -> &'static reqwest::Client {
             .build()
             .expect("static client configuration is valid")
     })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Clearing removes the GGUF and its `.part` twin, spares everything
+    /// else in the directory, and succeeds again when there is nothing left.
+    #[test]
+    fn clear_models_removes_gguf_and_part_and_is_idempotent() {
+        let dir = std::env::temp_dir().join(format!("t2w-clear-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gguf = dir.join(FILE);
+        std::fs::write(&gguf, b"model").unwrap();
+        std::fs::write(part_path(&gguf), b"partial").unwrap();
+        std::fs::write(dir.join("unrelated.txt"), b"keep").unwrap();
+
+        clear_models(&dir).unwrap();
+
+        assert!(!gguf.exists(), "the GGUF should be gone");
+        assert!(!part_path(&gguf).exists(), "the part file should be gone");
+        assert!(dir.join("unrelated.txt").exists(), "unrelated files stay");
+
+        clear_models(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
