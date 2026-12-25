@@ -44,12 +44,17 @@ jobs:
         run: bun run tauri ios init
 
 
-      # ggml's Accelerate (vDSP) symbols resolve only at the final Xcode link;
-      # link directives inside the Rust staticlib do not reach the Xcode project.
+      # ggml needs Accelerate (vDSP), whose symbols resolve only at the final
+      # Xcode link; directives inside the Rust staticlib never reach it.
+      # XCODE_XCCONFIG_FILE was ignored (run 51773065519), so add the flag to
+      # every buildSettings block of the generated project instead.
       - name: Link Accelerate framework
         run: |
-          printf 'OTHER_LDFLAGS = $(inherited) -framework Accelerate\n' > "$RUNNER_TEMP/link.xcconfig"
-          echo "XCODE_XCCONFIG_FILE=$RUNNER_TEMP/link.xcconfig" >> "$GITHUB_ENV"
+          PBXPROJ=src-tauri/gen/apple/t2w.xcodeproj/project.pbxproj
+          test -f "$PBXPROJ"
+          perl -pi -e 's/^([\t ]*)buildSettings = \{$/$1buildSettings = {\n$1  OTHER_LDFLAGS = "-framework Accelerate";/' "$PBXPROJ"
+          grep -c 'OTHER_LDFLAGS' "$PBXPROJ"
+
       - name: Build iOS app (skip code signing)
         # No `--` here: bun forwards it to the tauri CLI, which then treats
         # --target/--no-sign as trailing xcodebuild args and signs anyway.
