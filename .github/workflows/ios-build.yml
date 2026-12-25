@@ -44,7 +44,9 @@ jobs:
         run: bun run tauri ios init
 
       - name: Build iOS app (skip code signing)
-        run: bun run tauri ios build -- --target aarch64-apple-ios --no-sign
+        # No `--` here: bun forwards it to the tauri CLI, which then treats
+        # --target/--no-sign as trailing xcodebuild args and signs anyway.
+        run: bun run tauri ios build --target aarch64-apple-ios --no-sign
 
       - name: Locate IPA
         id: ipa
