@@ -149,10 +149,12 @@ mod tests {
         let path = std::env::var("T2W_MODEL").expect("set T2W_MODEL to the GGUF path");
         let translator = Translator::load(Path::new(&path)).unwrap();
         let started = std::time::Instant::now();
-        let output = translator
+        let mut output = String::new();
+        translator
             .translate(
                 &TargetLang::new("Simplified Chinese").unwrap(),
                 "The weather is nice today.",
+                |piece| output.push_str(piece),
             )
             .unwrap();
         eprintln!("translated in {:?}: {output}", started.elapsed());
