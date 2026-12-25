@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CopyIcon, Loader2Icon } from "lucide-react";
 import { toast } from "sonner";
@@ -23,6 +23,10 @@ export function TranslatePane({ target, ready }: { target: Language; ready: bool
       setBusy(false);
     }
   }, [source, busy, target]);
+  // 译文属于翻译时的目标语言；切换后留着只会误导，清空。
+  useEffect(() => {
+    setResult("");
+  }, [target]);
 
   const copy = useCallback(async () => {
     await navigator.clipboard.writeText(result);

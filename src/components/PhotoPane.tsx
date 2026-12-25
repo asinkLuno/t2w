@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CameraIcon, RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,11 @@ export function PhotoPane({ target }: { target: Language }) {
   const [image, setImage] = useState<{ url: string; name: string } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
 
+  // Object URLs live until revoked, and the pane unmounts when its tab hides —
+  // drop the previous one whenever the image changes or the pane goes away.
+  useEffect(() => () => {
+    if (image) URL.revokeObjectURL(image.url);
+  }, [image]);
   const take = (file: File | undefined) => {
     if (!file?.type.startsWith("image/")) {
       toast.error("请选择图片文件");
