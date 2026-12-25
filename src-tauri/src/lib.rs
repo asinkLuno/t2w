@@ -4,14 +4,13 @@ mod translator;
 
 use std::sync::Mutex;
 
-use model::{ModelDownload, model_cancel, model_download, model_load, model_remove, model_status};
+use model::{LoadedModel, ModelDownload, model_cancel, model_download, model_load, model_remove, model_status};
 use prompt::TargetLang;
 use tauri::{State, ipc::Channel};
-use translator::Translator;
 
 /// The loaded translation model, shared by every command.
 #[derive(Default)]
-struct Engine(Mutex<Option<Translator>>);
+struct Engine(Mutex<Option<LoadedModel>>);
 
 /// Translates `text` into `target_lang` (full English language name, e.g. "Japanese").
 ///
@@ -27,7 +26,7 @@ fn translate(
     let mut slot = engine.0.lock().unwrap();
     slot.as_mut()
         .ok_or("model not loaded: call model_load first")?
-        .translate(&lang, &text, |piece| {
+        .translator.translate(&lang, &text, |piece| {
             let _ = on_token.send(piece.to_owned());
         })
         .map_err(|e| e.to_string())
