@@ -3,79 +3,121 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
-export type ModelStatus =
-  | { state: "missing"; total: number }
-  | { state: "paused"; done: number; total: number }
-  | { state: "downloading"; done: number; total: number }
+/** Mirrors the Rust `ModelState` enum (tag "state"). */
+export type ModelState =
+  | { state: "missing" }
+  | { state: "paused"; done: number }
+  | { state: "downloading"; done: number }
   | { state: "installed" }
   | { state: "ready" };
+
+/** One downloadable model variant; `size` is the full file size in bytes. */
+export type VariantStatus = { key: string; label: string; size: number } & ModelState;
 
 /** `model_download` rejects with this when it was cancelled; the pause it caused is the whole story. */
 const CANCELLED = "cancelled: download cancelled";
 
-/** Mirrors the model's state and carries out the download, pause and load the UI asks for. */
+/** Drops one variant's load error, keeping the object identity when there was none. */
+function withoutLoadError(prev: Record<string, string>, key: string) {
+  if (!(key in prev)) return prev;
+  const next = { ...prev };
+  delete next[key];
+  return next;
+}
+
+/** Drops one variant's loading flag, keeping the set identity when it was absent. */
+function withoutLoading(prev: ReadonlySet<string>, key: string) {
+  if (!prev.has(key)) return prev;
+  const next = new Set(prev);
+  next.delete(key);
+  return next;
+}
+
+/** Mirrors the model registry and carries out the downloads, pauses, loads and removals the UI asks for. */
 export function useModel() {
-  const [status, setStatus] = useState<ModelStatus | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [statuses, setStatuses] = useState<VariantStatus[] | null>(null);
+  const [loadErrors, setLoadErrors] = useState<Record<string, string>>({});
+  const [loadingKeys, setLoadingKeys] = useState<ReadonlySet<string>>(new Set());
 
   const refresh = useCallback(async () => {
-    const next = await invoke<ModelStatus>("model_status");
-    setStatus(next);
+    const next = await invoke<VariantStatus[]>("model_status");
+    setStatuses(next);
     return next;
   }, []);
 
-  const load = useCallback(async () => {
-    setLoadError(null);
-    try {
-      await invoke("model_load");
-    } catch (e) {
-      setLoadError(String(e));
-      return;
-    }
-    await refresh();
-  }, [refresh]);
+  const load = useCallback(
+    async (key: string) => {
+      setLoadingKeys((prev) => new Set(prev).add(key));
+      try {
+        await invoke("model_load", { key });
+        setLoadErrors((prev) => withoutLoadError(prev, key));
+      } catch (e) {
+        setLoadErrors((prev) => ({ ...prev, [key]: String(e) }));
+      } finally {
+        setLoadingKeys((prev) => withoutLoading(prev, key));
+      }
+      await refresh();
+    },
+    [refresh],
+  );
+
+  const download = useCallback(
+    async (key: string) => {
+      try {
+        await invoke("model_download", { key });
+      } catch (e) {
+        if (e !== CANCELLED) toast.error(String(e));
+      }
+      await refresh();
+    },
+    [refresh],
+  );
+
+  const cancel = useCallback((key: string) => invoke<boolean>("model_cancel", { key }), []);
+
+  const remove = useCallback(
+    async (key: string) => {
+      try {
+        await invoke("model_remove", { key });
+      } catch (e) {
+        toast.error(String(e));
+        return;
+      }
+      setLoadErrors((prev) => withoutLoadError(prev, key));
+      await refresh();
+    },
+    [refresh],
+  );
+
+  const retryLoad = useCallback((key: string) => setLoadErrors((prev) => withoutLoadError(prev, key)), []);
 
   useEffect(() => {
     refresh();
-    const unlisten = listen<{ done: number; total: number }>("model://progress", ({ payload }) =>
-      setStatus({ state: "downloading", ...payload }),
+    const unlisten = listen<{ key: string; done: number; total: number }>(
+      "model://progress",
+      ({ payload }) =>
+        setStatuses(
+          (prev) =>
+            prev?.map((s) => (s.key === payload.key ? { ...s, state: "downloading", done: payload.done } : s)) ??
+            prev,
+        ),
     );
     return () => {
       unlisten.then((f) => f());
     };
   }, [refresh]);
 
-  // A downloaded model is loaded as soon as the app sees it, so translating works
-  // from the first try; the dep is the primitive state name, not the status object,
-  // so download-progress ticks don't re-run this.
+  // An installed model loads as soon as the app sees it, so translating works from the
+  // first try. Only the first such variant is tried, and only when nothing is ready
+  // yet, so a failed load (recorded in loadErrors) never retries in a loop.
+  const ready = statuses?.some((s) => s.state === "ready") ?? false;
   useEffect(() => {
-    if (status?.state === "installed" && loadError === null) load();
-  }, [status?.state, loadError, load]);
+    if (ready) return;
+    const candidate = statuses?.find((s) => s.state === "installed" && !(s.key in loadErrors));
+    if (candidate) load(candidate.key);
+  }, [statuses, ready, loadErrors, load]);
 
-  const download = useCallback(async () => {
-    try {
-      await invoke("model_download");
-    } catch (e) {
-      if (e !== CANCELLED) toast.error(String(e));
-    }
-    await refresh();
-  }, [refresh]);
-
-  const cancel = useCallback(() => invoke<boolean>("model_cancel"), []);
-
-  const remove = useCallback(async () => {
-    try {
-      await invoke("model_remove");
-      setLoadError(null);
-    } catch (e) {
-      toast.error(String(e));
-    }
-    await refresh();
-  }, [refresh]);
-
-
-  const retryLoad = useCallback(() => setLoadError(null), []);
-  return { status, loadError, download, cancel, remove, retryLoad };
+  return { statuses, ready, loadErrors, loadingKeys, download, cancel, remove, load, retryLoad };
 }
 
 export type Model = ReturnType<typeof useModel>;

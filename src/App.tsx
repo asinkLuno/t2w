@@ -45,7 +45,7 @@ export default function App() {
       )}
 
       <TabsContent value="text" className="min-h-0 flex-1 px-4 pb-2 data-[state=inactive]:hidden" forceMount>
-        <TranslatePane target={target} ready={model.status?.state === "ready"} />
+        <TranslatePane target={target} ready={model.ready} />
       </TabsContent>
       <TabsContent value="photo" className="min-h-0 flex-1 px-4 pb-2 data-[state=inactive]:hidden" forceMount>
         <PhotoPane target={target} />
