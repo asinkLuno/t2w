@@ -3,13 +3,26 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Loader2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import type { Model } from "@/lib/model";
 
 const size = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 /** 翻译模型的下载与加载状态，以及推进它的那个动作。 */
 function ModelSection({ model }: { model: Model }) {
-  const { status, loadError, download, cancel, retryLoad } = model;
+  const { status, loadError, download, cancel, remove, retryLoad } = model;
+  const [confirmClear, setConfirmClear] = useState(false);
+  const clearable =
+    status?.state === "installed" || status?.state === "ready" || status?.state === "paused";
 
   let text: string;
   let action: ReactNode = null;
@@ -64,6 +77,37 @@ function ModelSection({ model }: { model: Model }) {
         )}
         <span className="flex-1 text-sm text-muted-foreground">{text}</span>
         {action}
+        {clearable && (
+          <Dialog open={confirmClear} onOpenChange={setConfirmClear}>
+            <DialogTrigger asChild>
+              <Button size="sm" variant="outline">清除</Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>清除已下载的模型？</DialogTitle>
+                <DialogDescription>
+                  {status?.state === "paused"
+                    ? "删除已下载的部分文件，之后需要重新下载才能翻译。"
+                    : "删除本机模型文件，之后需要重新下载才能翻译。"}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button variant="outline">取消</Button>
+                </DialogClose>
+                <Button
+                  variant="destructive"
+                  onClick={async () => {
+                    await remove();
+                    setConfirmClear(false);
+                  }}
+                >
+                  清除
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
       </div>
       <p className="mt-2 text-xs text-muted-foreground">
         翻译由本机模型（Hy-MT2-1.8B）完成，任何内容都不会上传。

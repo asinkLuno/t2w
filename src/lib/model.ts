@@ -63,9 +63,19 @@ export function useModel() {
 
   const cancel = useCallback(() => invoke<boolean>("model_cancel"), []);
 
+  const remove = useCallback(async () => {
+    try {
+      await invoke("model_remove");
+      setLoadError(null);
+    } catch (e) {
+      toast.error(String(e));
+    }
+    await refresh();
+  }, [refresh]);
+
 
   const retryLoad = useCallback(() => setLoadError(null), []);
-  return { status, loadError, download, cancel, retryLoad };
+  return { status, loadError, download, cancel, remove, retryLoad };
 }
 
 export type Model = ReturnType<typeof useModel>;
