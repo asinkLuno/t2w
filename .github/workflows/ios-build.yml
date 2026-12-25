@@ -1,0 +1,62 @@
+name: Build iOS (unsigned)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: tauri-ios-build
+  cancel-in-progress: false
+
+jobs:
+  build-ios:
+    name: Build iOS (.ipa, unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache Rust
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: rust-ios-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: rust-ios-
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Initialize iOS project
+        run: bun run tauri ios init
+
+      - name: Build iOS app (skip code signing)
+        run: bun run tauri ios build -- --target aarch64-apple-ios --no-sign
+
+      - name: Locate IPA
+        id: ipa
+        run: |
+          IPA_PATH=$(find src-tauri/gen/apple -name "*.ipa" -type f | head -1)
+          if [ -z "$IPA_PATH" ]; then
+            echo "::error::No IPA file found"
+            exit 1
+          fi
+          echo "ipa_path=$IPA_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: t2w-ios-unsigned
+          path: ${{ steps.ipa.outputs.ipa_path }}
+          if-no-files-found: error
