@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import {
   CameraIcon,
@@ -171,10 +171,11 @@ export function PhotoPane({
   const [boxes, setBoxes] = useState<OverlayLine[]>([]);
   const [showText, setShowText] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [imgSize, setImgSize] = useState({ w: 0, h: 0 });
+  const [avail, setAvail] = useState({ w: 0, h: 0 });
+  const [natural, setNatural] = useState({ w: 0, h: 0 });
   const picker = useRef<HTMLInputElement>(null);
-  const imgRef = useRef<HTMLImageElement>(null);
   const preparedRef = useRef<PreparedImage | null>(null);
+  const sizer = useRef<HTMLDivElement>(null);
 
   // Object URLs live until revoked. forceMount keeps this pane mounted while
   // its tab is hidden, so the cleanup fires when the image is replaced or the
@@ -183,19 +184,27 @@ export function PhotoPane({
     if (image) URL.revokeObjectURL(image.url);
   }, [image]);
 
-  // The overlay wrapper needs the img's rendered box in pixels, so the
-  // translated lines land exactly on their original text. Re-measured on
-  // every resize — including the text pane toggle, which changes the layout.
+  // The available box for the image (the pane's content area), re-measured
+  // on every resize — including the text pane toggle, which reflows it.
   useEffect(() => {
-    const el = imgRef.current;
+    const el = sizer.current;
     if (!el) return;
-    const measure = () =>
-      setImgSize({ w: el.clientWidth, h: el.clientHeight });
+    const measure = () => setAvail({ w: el.clientWidth, h: el.clientHeight });
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [image]);
+
+  // The img box: the natural size fitted into the available box, never
+  // upscaled. Sizing the wrapper in pixels avoids the broken percentage
+  // chain (max-height against an auto-height parent) that let tall phone
+  // screenshots overflow their pane and push the overlays off-view.
+  const fit = useMemo(() => {
+    if (!avail.w || !avail.h || !natural.w || !natural.h) return null;
+    const scale = Math.min(1, avail.w / natural.w, avail.h / natural.h);
+    return { w: Math.floor(natural.w * scale), h: Math.floor(natural.h * scale) };
+  }, [avail, natural]);
 
   const take = (file: File | undefined) => {
     if (!file?.type.startsWith("image/")) {
@@ -263,38 +272,42 @@ export function PhotoPane({
           >
             <div className="flex min-h-0 items-center justify-center rounded-lg border bg-muted/30 p-2">
               <div
-                className="relative"
-                style={
-                  imgSize.w > 0 && imgSize.h > 0
-                    ? { width: imgSize.w, height: imgSize.h }
-                    : undefined
-                }
+                ref={sizer}
+                className="flex h-full w-full items-center justify-center"
               >
-                <img
-                  ref={imgRef}
-                  src={image.url}
-                  alt={image.name}
-                  className="block h-full max-h-full max-w-full object-contain"
-                />
-                {imgSize.w > 0 &&
-                  boxes.map((line, i) => (
-                    <div
-                      key={i}
-                      className="absolute flex items-center justify-center overflow-hidden rounded-sm px-0.5 text-center leading-tight"
-                      style={{
-                        ...boxStyle(
-                          line,
-                          preparedRef.current?.width ?? 1,
-                          preparedRef.current?.height ?? 1,
-                          imgSize.h,
-                        ),
-                        background: line.bg,
-                        color: line.fg,
-                      }}
-                    >
-                      {line.text}
-                    </div>
-                  ))}
+                <div
+                  className="relative"
+                  style={fit ? { width: fit.w, height: fit.h } : undefined}
+                >
+                  <img
+                    src={image.url}
+                    alt={image.name}
+                    onLoad={(e) => {
+                      const el = e.currentTarget;
+                      setNatural({ w: el.naturalWidth, h: el.naturalHeight });
+                    }}
+                    className="block h-full w-full"
+                  />
+                  {fit &&
+                    boxes.map((line, i) => (
+                      <div
+                        key={i}
+                        className="absolute flex items-center justify-center overflow-hidden rounded-sm px-0.5 text-center leading-tight"
+                        style={{
+                          ...boxStyle(
+                            line,
+                            preparedRef.current?.width ?? 1,
+                            preparedRef.current?.height ?? 1,
+                            fit.h,
+                          ),
+                          background: line.bg,
+                          color: line.fg,
+                        }}
+                      >
+                        {line.text}
+                      </div>
+                    ))}
+                </div>
               </div>
             </div>
             {showText && (
