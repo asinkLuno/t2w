@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
-import { CameraIcon, RefreshCwIcon } from "lucide-react";
+import {
+  TransformWrapper,
+  TransformComponent,
+} from "react-zoom-pan-pinch";
+import {
+  CameraIcon,
+  MoveHorizontalIcon,
+  MoveVerticalIcon,
+  RefreshCwIcon,
+  ScanIcon,
+  Undo2Icon,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -9,6 +20,9 @@ import type { VariantStatus } from "@/lib/model";
 
 /** OCR reads fine at this longest side; it also bounds the IPC payload. */
 const MAX_SIDE = 1600;
+
+/** How the image is fitted into the pane before any manual zoom. */
+type FitMode = "both" | "width" | "height" | "actual";
 
 /** One translated line painted back onto the image, over its original box. */
 type OverlayLine = {
@@ -165,6 +179,7 @@ export function PhotoPane({
   const [busy, setBusy] = useState(false);
   const [avail, setAvail] = useState({ w: 0, h: 0 });
   const [natural, setNatural] = useState({ w: 0, h: 0 });
+  const [mode, setMode] = useState<FitMode>("both");
   const picker = useRef<HTMLInputElement>(null);
   const preparedRef = useRef<PreparedImage | null>(null);
   const sizer = useRef<HTMLDivElement>(null);
@@ -188,15 +203,21 @@ export function PhotoPane({
     return () => ro.disconnect();
   }, [image]);
 
-  // The img box: the natural size fitted into the available box, never
-  // upscaled. Sizing the wrapper in pixels avoids the broken percentage
-  // chain (max-height against an auto-height parent) that let tall phone
-  // screenshots overflow their pane and push the overlays off-view.
+  // The base image box for the current fit mode. Zooming beyond that is
+  // TransformWrapper's job (wheel, pinch, drag), so the overlays only need
+  // this one size — they live inside the transform and scale with it.
   const fit = useMemo(() => {
     if (!avail.w || !avail.h || !natural.w || !natural.h) return null;
-    const scale = Math.min(1, avail.w / natural.w, avail.h / natural.h);
-    return { w: Math.floor(natural.w * scale), h: Math.floor(natural.h * scale) };
-  }, [avail, natural]);
+    const scale =
+      mode === "width"
+        ? avail.w / natural.w
+        : mode === "height"
+          ? avail.h / natural.h
+          : mode === "actual"
+            ? 1
+            : Math.min(1, avail.w / natural.w, avail.h / natural.h);
+    return { w: natural.w * scale, h: natural.h * scale };
+  }, [avail, natural, mode]);
 
   const take = (file: File | undefined) => {
     if (!file?.type.startsWith("image/")) {
@@ -205,7 +226,17 @@ export function PhotoPane({
     }
     setBoxes([]);
     preparedRef.current = null;
-    setImage({ url: URL.createObjectURL(file), name: file.name, file });
+    setNatural({ w: 0, h: 0 });
+    const url = URL.createObjectURL(file);
+    // The viewer (img included) only mounts once `fit` exists, so the
+    // dimensions come from a decode probe instead of the img's onLoad.
+    const probe = new Image();
+    probe.src = url;
+    probe
+      .decode()
+      .then(() => setNatural({ w: probe.naturalWidth, h: probe.naturalHeight }))
+      .catch(() => toast.error("图片解码失败"));
+    setImage({ url, name: file.name, file });
   };
 
   const run = async () => {
@@ -259,50 +290,102 @@ export function PhotoPane({
           <div className="min-h-0 flex-1 rounded-lg border bg-muted/30 p-2">
             <div
               ref={sizer}
-              className="flex h-full w-full items-center justify-center"
+              className="relative h-full w-full overflow-hidden"
             >
-              <div
-                className="relative"
-                style={fit ? { width: fit.w, height: fit.h } : undefined}
-              >
-                <img
-                  src={image.url}
-                  alt={image.name}
-                  onLoad={(e) => {
-                    const el = e.currentTarget;
-                    setNatural({ w: el.naturalWidth, h: el.naturalHeight });
-                  }}
-                  className="block h-full w-full"
-                />
-                {fit &&
-                  boxes.map((line, i) => (
+              {fit && (
+                <TransformWrapper
+                  key={`${image.url}-${mode}`}
+                  minScale={0.2}
+                  maxScale={10}
+                  centerOnInit
+                  centerZoomedOut
+                  doubleClick={{ mode: "zoomIn", step: 2 }}
+                >
+                  <TransformComponent
+                    wrapperStyle={{ width: "100%", height: "100%" }}
+                    contentStyle={{ width: fit.w, height: fit.h }}
+                  >
                     <div
-                      key={i}
-                      className="absolute flex items-center justify-center overflow-hidden rounded-sm px-0.5 text-center leading-tight"
-                      style={{
-                        ...boxStyle(
-                          line,
-                          preparedRef.current?.width ?? 1,
-                          preparedRef.current?.height ?? 1,
-                          fit.h,
-                        ),
-                        background: line.bg,
-                        color: line.fg,
-                      }}
+                      className="relative"
+                      style={{ width: fit.w, height: fit.h }}
                     >
-                      {line.text}
+                      <img
+                        src={image.url}
+                        alt={image.name}
+                        onLoad={(e) => {
+                          const el = e.currentTarget;
+                          setNatural({ w: el.naturalWidth, h: el.naturalHeight });
+                        }}
+                        className="block h-full w-full"
+                        draggable={false}
+                      />
+                      {boxes.map((line, i) => (
+                        <div
+                          key={i}
+                          className="absolute flex items-center justify-center overflow-hidden rounded-sm px-0.5 text-center leading-tight"
+                          style={{
+                            ...boxStyle(
+                              line,
+                              preparedRef.current?.width ?? 1,
+                              preparedRef.current?.height ?? 1,
+                              fit.h,
+                            ),
+                            background: line.bg,
+                            color: line.fg,
+                          }}
+                        >
+                          {line.text}
+                        </div>
+                      ))}
                     </div>
-                  ))}
-              </div>
+                  </TransformComponent>
+                </TransformWrapper>
+              )}
             </div>
           </div>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => picker.current?.click()}>
-              <RefreshCwIcon /> 换一张
-            </Button>
-            <Button onClick={run} disabled={busy}>
-              {busy ? "翻译中…" : "识别并翻译"}
-            </Button>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                className={mode === "width" ? "bg-accent" : ""}
+                onClick={() => setMode("width")}
+              >
+                <MoveHorizontalIcon /> 适应宽度
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={mode === "height" ? "bg-accent" : ""}
+                onClick={() => setMode("height")}
+              >
+                <MoveVerticalIcon /> 适应高度
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={mode === "actual" ? "bg-accent" : ""}
+                onClick={() => setMode("actual")}
+              >
+                <ScanIcon /> 1:1
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={mode === "both" ? "bg-accent" : ""}
+                onClick={() => setMode("both")}
+              >
+                <Undo2Icon /> 重置
+              </Button>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="ghost" onClick={() => picker.current?.click()}>
+                <RefreshCwIcon /> 换一张
+              </Button>
+              <Button onClick={run} disabled={busy}>
+                {busy ? "翻译中…" : "识别并翻译"}
+              </Button>
+            </div>
           </div>
         </>
       ) : (
