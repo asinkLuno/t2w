@@ -67,6 +67,8 @@ function VariantRow({ model, variant }: { model: Model; variant: VariantStatus }
         );
       } else if (loading) {
         text = "正在加载模型…";
+      } else if (variant.kind === "ocr") {
+        text = "已下载，可在拍照翻译中使用";
       } else {
         text = "已下载";
         action = (
@@ -104,8 +106,8 @@ function VariantRow({ model, variant }: { model: Model; variant: VariantStatus }
                 <DialogTitle>清除「{variant.label}」？</DialogTitle>
                 <DialogDescription>
                   {variant.state === "paused"
-                    ? "删除已下载的部分文件，之后需要重新下载才能翻译。"
-                    : "删除本机模型文件，之后需要重新下载才能翻译。"}
+                    ? `删除已下载的部分文件，之后需要重新下载才能${variant.kind === "ocr" ? "识别图片" : "翻译"}。`
+                    : `删除本机模型文件，之后需要重新下载才能${variant.kind === "ocr" ? "识别图片" : "翻译"}。`}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -130,26 +132,41 @@ function VariantRow({ model, variant }: { model: Model; variant: VariantStatus }
   );
 }
 
-/** 翻译模型各变体的下载与加载状态，以及推进它们的那些动作。 */
+/** 翻译与识图模型各包的下载与加载状态，以及推进它们的那些动作。 */
 function ModelSection({ model }: { model: Model }) {
   const { statuses } = model;
+  const translations = statuses?.filter((s) => s.kind === "translation") ?? null;
+  const ocr = statuses?.find((s) => s.kind === "ocr") ?? null;
 
   return (
-    <section className="border-b px-4 py-4">
-      <h2 className="mb-2 text-sm font-medium">翻译模型</h2>
-      {statuses === null ? (
-        <p className="text-sm text-muted-foreground">正在检查翻译模型…</p>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {statuses.map((variant) => (
-            <VariantRow key={variant.key} model={model} variant={variant} />
-          ))}
-        </div>
-      )}
-      <p className="mt-2 text-xs text-muted-foreground">
-        翻译由本机模型（Hy-MT2-1.8B）完成，任何内容都不会上传。
-      </p>
-    </section>
+    <>
+      <section className="border-b px-4 py-4">
+        <h2 className="mb-2 text-sm font-medium">翻译模型</h2>
+        {translations === null ? (
+          <p className="text-sm text-muted-foreground">正在检查模型…</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {translations.map((variant) => (
+              <VariantRow key={variant.key} model={model} variant={variant} />
+            ))}
+          </div>
+        )}
+        <p className="mt-2 text-xs text-muted-foreground">
+          翻译由本机模型（Hy-MT2-1.8B）完成，任何内容都不会上传。
+        </p>
+      </section>
+      <section className="border-b px-4 py-4">
+        <h2 className="mb-2 text-sm font-medium">识图模型</h2>
+        {ocr === null ? (
+          <p className="text-sm text-muted-foreground">正在检查模型…</p>
+        ) : (
+          <VariantRow model={model} variant={ocr} />
+        )}
+        <p className="mt-2 text-xs text-muted-foreground">
+          图片文字由本机模型（PaddleOCR）识别，任何内容都不会上传。
+        </p>
+      </section>
+    </>
   );
 }
 

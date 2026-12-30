@@ -1,4 +1,6 @@
-//! Fetching Hy-MT2 GGUF variants from ModelScope and keeping them in memory.
+//! Fetching model packages from ModelScope and keeping the translation model
+//! in memory. A package is one or more files downloaded and verified with the
+//! same machinery; the registry below is the single source of truth.
 
 use std::{
     collections::HashMap,
@@ -11,41 +13,123 @@ use resumable_download::{Expected, download, part_path};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{Engine, translator::Translator};
+use crate::{Engine, ocr::Ocr, translator::Translator};
 
-/// One downloadable GGUF variant of Hy-MT2-1.8B. The registry below is the
-/// single source of truth: file names, sizes and checksums all derive from it.
+/// What a package is for. Translation packages load into the [`Engine`];
+/// OCR packages are only files on disk, used in place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Translation,
+    Ocr,
+}
+
+impl Kind {
+    /// The stable string the frontend keys sections off.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Translation => "translation",
+            Kind::Ocr => "ocr",
+        }
+    }
+}
+
+/// One downloadable file of a package.
+pub struct Asset {
+    pub(crate) repo: &'static str,
+    /// Pinned git sha on ModelScope, so a download can never drift.
+    pub(crate) revision: &'static str,
+    pub(crate) file: &'static str,
+    /// Size of `file` in bytes; downloads verify it.
+    pub(crate) size: u64,
+    pub(crate) sha256: &'static str,
+}
+
+/// One downloadable model package. Every command and UI row keys off `key`.
 pub struct Variant {
     /// Stable id; every command and UI row keys off it.
     pub key: &'static str,
     /// Human-readable name shown in settings.
     pub label: &'static str,
-    repo: &'static str,
-    revision: &'static str,
-    file: &'static str,
-    /// Size of `file` in bytes; the UI shows it and downloads verify it.
-    pub size: u64,
-    sha256: &'static str,
+    pub kind: Kind,
+    pub(crate) assets: &'static [Asset],
 }
+
+impl Variant {
+    /// Full download size, shown in the UI and used as the progress total.
+    pub fn size(&self) -> u64 {
+        self.assets.iter().map(|a| a.size).sum()
+    }
+}
+
+/// Hy-MT2 GGUF variants, one file each.
+/// Hy-MT2 GGUF variants, one file each.
+const TENCENT_REV: &str = "ef1d40b8b315575d30d1eb6579996130b8fc0bb2";
+
+/// PaddleOCR ONNX assets from RapidOCR. The onnx files are pinned to the
+/// upstream v3.9.0 tag; the dictionary to the master commit it shipped with.
+const RAPID_REPO: &str = "RapidAI/RapidOCR";
+const RAPID_ONNX_REV: &str = "5e7407033d83e243f2bdcf08caa27ec281357c28";
+const RAPID_MASTER_REV: &str = "64de4be82d6cf31eb19986353f09e977c361d8bd";
 
 pub const VARIANTS: &[Variant] = &[
     Variant {
         key: "q4_k_m",
         label: "标准版 · Q4_K_M",
-        repo: "Tencent-Hunyuan/Hy-MT2-1.8B-GGUF",
-        revision: "ef1d40b8b315575d30d1eb6579996130b8fc0bb2",
-        file: "Hy-MT2-1.8B-Q4_K_M.gguf",
-        size: 1_133_080_448,
-        sha256: "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699",
+        kind: Kind::Translation,
+        assets: &[Asset {
+            repo: "Tencent-Hunyuan/Hy-MT2-1.8B-GGUF",
+            revision: TENCENT_REV,
+            file: "Hy-MT2-1.8B-Q4_K_M.gguf",
+            size: 1_133_080_448,
+            sha256: "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699",
+        }],
     },
     Variant {
         key: "2bit",
         label: "轻量版 · 2Bit",
-        repo: "Tencent-Hunyuan/Hy-MT2-1.8B-2Bit-GGUF",
-        revision: "2de4479186408a3954fdd4fe30b34da99c5d56b9",
-        file: "Hy-MT2-1.8B-2Bit.gguf",
-        size: 600_534_880,
-        sha256: "dcc33bbae9b28d923c8c76a64f6157840841d26f8774f3dfd770d5fabeeb1cd7",
+        kind: Kind::Translation,
+        assets: &[Asset {
+            repo: "Tencent-Hunyuan/Hy-MT2-1.8B-2Bit-GGUF",
+            revision: TENCENT_REV,
+            file: "Hy-MT2-1.8B-2Bit.gguf",
+            size: 600_534_880,
+            sha256: "dcc33bbae9b28d923c8c76a64f6157840841d26f8774f3dfd770d5fabeeb1cd7",
+        }],
+    },
+    Variant {
+        key: "ocr",
+        label: "识图模型 · PaddleOCR",
+        kind: Kind::Ocr,
+        assets: &[
+            Asset {
+                repo: RAPID_REPO,
+                revision: RAPID_ONNX_REV,
+                file: "PP-OCRv6_det_small.onnx",
+                size: 9_929_594,
+                sha256: "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+            },
+            Asset {
+                repo: RAPID_REPO,
+                revision: RAPID_ONNX_REV,
+                file: "PP-OCRv6_rec_small.onnx",
+                size: 21_234_383,
+                sha256: "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+            },
+            Asset {
+                repo: RAPID_REPO,
+                revision: RAPID_ONNX_REV,
+                file: "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+                size: 585_532,
+                sha256: "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+            },
+            Asset {
+                repo: RAPID_REPO,
+                revision: RAPID_MASTER_REV,
+                file: "ppocrv6_dict.txt",
+                size: 74_947,
+                sha256: "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
+            },
+        ],
     },
 ];
 
@@ -72,7 +156,7 @@ impl Drop for ClearRunning {
     }
 }
 
-/// The model loaded into memory: which variant it is, and its engine.
+/// The translation model loaded into memory: which variant it is, and its engine.
 pub struct LoadedModel {
     pub key: &'static str,
     pub translator: Translator,
@@ -82,7 +166,8 @@ pub struct LoadedModel {
 pub struct VariantStatus {
     key: &'static str,
     label: &'static str,
-    /// Full file size, so the UI can show it in every state.
+    kind: &'static str,
+    /// Full package size, so the UI can show it in every state.
     size: u64,
     state: ModelState,
 }
@@ -96,7 +181,7 @@ pub enum ModelState {
     Paused { done: u64 },
     /// `model_download` is running for this variant.
     Downloading { done: u64 },
-    /// Verified file on disk, not in memory yet.
+    /// Verified files on disk, not in memory yet (never reported for OCR).
     Installed,
     /// In memory; `translate` works with this variant.
     Ready,
@@ -137,17 +222,27 @@ pub fn model_status(
     VARIANTS
         .iter()
         .map(|v| {
-            let part = std::fs::metadata(part_path(&model_path(&app, v)))
-                .map(|meta| meta.len())
+            // The largest part file is the resume point of the asset currently
+            // being fetched; progress events carry the cumulative count.
+            let part = v
+                .assets
+                .iter()
+                .map(|a| {
+                    std::fs::metadata(part_path(&asset_path(&app, a)))
+                        .map(|meta| meta.len())
+                        .unwrap_or(0)
+                })
+                .max()
                 .unwrap_or(0);
             VariantStatus {
                 key: v.key,
                 label: v.label,
-                size: v.size,
+                kind: v.kind.as_str(),
+                size: v.size(),
                 state: decide_state(
                     running.contains_key(v.key),
                     engine.as_ref().is_some_and(|m| m.key == v.key),
-                    model_path(&app, v).exists(),
+                    v.assets.iter().all(|a| asset_path(&app, a).exists()),
                     part,
                 ),
             }
@@ -155,9 +250,9 @@ pub fn model_status(
         .collect()
 }
 
-/// Downloads (or resumes) a variant, then loads it into memory. Resolves once
-/// `translate` works with it; rejects with `cancelled:` when `model_cancel`
-/// stopped it.
+/// Downloads (or resumes) a package, then loads it into memory when it is a
+/// translation model. Resolves once the package is usable; rejects with
+/// `cancelled:` when `model_cancel` stopped it.
 #[tauri::command]
 pub async fn model_download(app: AppHandle, key: String) -> Result<(), String> {
     let variant = find_variant(&key).ok_or_else(|| format!("unknown model: {key}"))?;
@@ -189,22 +284,31 @@ async fn fetch_model(
     variant: &'static Variant,
     _clear: ClearRunning,
 ) -> Result<(), String> {
-    let dest = model_path(&app, variant);
-    let url = url(variant);
-    let progress = |done| {
-        let _ = app.emit(
-            "model://progress",
-            Progress {
-                key: variant.key.to_owned(),
-                done,
-                total: variant.size,
-            },
-        );
-    };
-    download(client(), &url, &dest, &expected(variant), progress)
-        .await
-        .map_err(|e| e.to_string())?;
-    load_into(&app, variant).await
+    let total = variant.size();
+    // Each asset resumes from its own part file; progress is cumulative.
+    let mut done_before = 0u64;
+    for asset in variant.assets {
+        let dest = asset_path(&app, asset);
+        let url = url(asset);
+        let progress = |done| {
+            let _ = app.emit(
+                "model://progress",
+                Progress {
+                    key: variant.key.to_owned(),
+                    done: done_before + done,
+                    total,
+                },
+            );
+        };
+        download(client(), &url, &dest, &expected(asset), progress)
+            .await
+            .map_err(|e| e.to_string())?;
+        done_before += asset.size;
+    }
+    if variant.kind == Kind::Translation {
+        load_into(&app, variant).await?;
+    }
+    Ok(())
 }
 
 /// Stops the running download of one variant, keeping what arrived. Returns
@@ -220,32 +324,42 @@ pub fn model_cancel(download: State<'_, ModelDownload>, key: String) -> bool {
     }
 }
 
-/// Deletes one variant's model and any partial download, unloading it from
-/// memory first when it is the loaded one. Succeeds when there was nothing to
-/// delete.
+/// Deletes one package's files and any partial downloads, unloading whatever
+/// holds them open first. Succeeds when there was nothing to delete.
 #[tauri::command(async)]
-pub async fn model_remove(app: AppHandle, key: String) -> Result<(), String> {
+pub async fn model_remove(app: AppHandle, ocr: State<'_, Ocr>, key: String) -> Result<(), String> {
     let variant = find_variant(&key).ok_or_else(|| format!("unknown model: {key}"))?;
     if app.state::<ModelDownload>().0.lock().unwrap().contains_key(variant.key) {
         return Err("download in progress; pause it first".into());
     }
-    // Unload before unlinking: llama.cpp keeps the GGUF mapped, and Windows
-    // refuses to delete a file that is still mapped.
-    let engine_state = app.state::<Engine>();
-    let mut engine = engine_state.0.lock().unwrap();
-    if engine.as_ref().is_some_and(|m| m.key == variant.key) {
-        *engine = None;
+    // Unload before unlinking: llama.cpp keeps the GGUF mapped and ONNX
+    // Runtime keeps the session data, and Windows refuses to delete a file
+    // that is still mapped.
+    if variant.kind == Kind::Translation {
+        let engine_state = app.state::<Engine>();
+        let mut engine = engine_state.0.lock().unwrap();
+        if engine.as_ref().is_some_and(|m| m.key == variant.key) {
+            *engine = None;
+        }
+    } else {
+        ocr.clear();
     }
-    drop(engine);
     let dir = model_dir(&app);
-    clear_models(&dir, variant.file).map_err(|e| format!("{}: {e}", dir.display()))
+    for asset in variant.assets {
+        clear_models(&dir, asset.file).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(())
 }
 
-/// Loads a variant into memory, replacing whatever was loaded. No-op when
-/// that variant is already the loaded one.
+/// Loads a translation variant into memory, replacing whatever was loaded.
+/// No-op when that variant is already the loaded one, or for OCR packages,
+/// which have nothing to preload.
 #[tauri::command]
 pub async fn model_load(app: AppHandle, key: String) -> Result<(), String> {
     let variant = find_variant(&key).ok_or_else(|| format!("unknown model: {key}"))?;
+    if variant.kind == Kind::Ocr {
+        return Ok(());
+    }
     if app
         .state::<Engine>()
         .0
@@ -256,14 +370,18 @@ pub async fn model_load(app: AppHandle, key: String) -> Result<(), String> {
     {
         return Ok(());
     }
-    if !model_path(&app, variant).exists() {
+    if variant
+        .assets
+        .iter()
+        .any(|a| !asset_path(&app, a).exists())
+    {
         return Err("model not downloaded: call model_download first".into());
     }
     load_into(&app, variant).await
 }
 
 async fn load_into(app: &AppHandle, variant: &'static Variant) -> Result<(), String> {
-    let path = model_path(app, variant);
+    let path = asset_path(app, &variant.assets[0]);
     let translator = tauri::async_runtime::spawn_blocking(move || Translator::load(&path))
         .await
         .map_err(|e| e.to_string())?
@@ -275,24 +393,24 @@ async fn load_into(app: &AppHandle, variant: &'static Variant) -> Result<(), Str
     Ok(())
 }
 
-fn model_dir(app: &AppHandle) -> PathBuf {
+pub(crate) fn model_dir(app: &AppHandle) -> PathBuf {
     app.path()
         .app_data_dir()
         .expect("the app identifier resolves to a data directory")
         .join("models")
 }
 
-fn model_path(app: &AppHandle, variant: &Variant) -> PathBuf {
-    model_dir(app).join(variant.file)
+fn asset_path(app: &AppHandle, asset: &Asset) -> PathBuf {
+    model_dir(app).join(asset.file)
 }
 
-/// Removes one variant's GGUF and its `.part` twin from `dir`, sparing
-/// everything else — including the other variants' files. Missing files are
+/// Removes one package's files and their `.part` twins from `dir`, sparing
+/// everything else — including the other packages' files. Missing files are
 /// not errors, so clearing twice is harmless.
 fn clear_models(dir: &Path, file: &str) -> std::io::Result<()> {
-    let gguf = dir.join(file);
-    let part = part_path(&gguf);
-    for path in [gguf, part] {
+    let file_path = dir.join(file);
+    let part = part_path(&file_path);
+    for path in [file_path, part] {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -302,17 +420,17 @@ fn clear_models(dir: &Path, file: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn url(variant: &Variant) -> String {
+fn url(asset: &Asset) -> String {
     format!(
         "https://modelscope.cn/api/v1/models/{}/repo?Revision={}&FilePath={}",
-        variant.repo, variant.revision, variant.file
+        asset.repo, asset.revision, asset.file
     )
 }
 
-fn expected(variant: &Variant) -> Expected {
+fn expected(asset: &Asset) -> Expected {
     Expected {
-        size: variant.size,
-        sha256: variant.sha256.to_owned(),
+        size: asset.size,
+        sha256: asset.sha256.to_owned(),
     }
 }
 
@@ -327,14 +445,13 @@ fn client() -> &'static reqwest::Client {
             .expect("static client configuration is valid")
     })
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_variant() -> Variant {
-        Variant {
-            key: "sample",
-            label: "Sample",
+    fn sample_asset() -> Asset {
+        Asset {
             repo: "ns/sample",
             revision: "0123456789abcdef0123456789abcdef01234567",
             file: "sample.gguf",
@@ -352,22 +469,53 @@ mod tests {
         for v in VARIANTS {
             assert!(keys.insert(v.key), "duplicate variant key: {}", v.key);
             assert!(!v.label.is_empty(), "{} needs a label", v.key);
-            assert!(v.repo.contains('/'), "{} repo needs a namespace", v.key);
-            assert_eq!(v.revision.len(), 40, "{} revision must be a git sha", v.key);
-            assert!(
-                v.revision.chars().all(|c| c.is_ascii_hexdigit()),
-                "{} revision must be hex",
-                v.key
-            );
-            assert!(v.file.ends_with(".gguf"), "{} file must be a GGUF", v.key);
-            assert!(v.size > 0, "{} size must be positive", v.key);
-            assert_eq!(v.sha256.len(), 64, "{} sha256 must be a digest", v.key);
-            assert!(
-                v.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
-                "{} sha256 must be lowercase hex",
-                v.key
-            );
+            assert!(!v.assets.is_empty(), "{} needs assets", v.key);
+            assert_eq!(v.size(), v.assets.iter().map(|a| a.size).sum::<u64>());
+            for a in v.assets {
+                assert!(a.repo.contains('/'), "{} repo needs a namespace", v.key);
+                assert_eq!(a.revision.len(), 40, "{} revision must be a git sha", v.key);
+                assert!(
+                    a.revision.chars().all(|c| c.is_ascii_hexdigit()),
+                    "{} revision must be hex",
+                    v.key
+                );
+                match v.kind {
+                    Kind::Translation => assert!(
+                        a.file.ends_with(".gguf"),
+                        "{} translation asset must be a GGUF",
+                        v.key
+                    ),
+                    Kind::Ocr => assert!(
+                        a.file.ends_with(".onnx") || a.file.ends_with(".txt"),
+                        "{} OCR asset must be a model or dictionary",
+                        v.key
+                    ),
+                }
+                assert!(a.size > 0, "{} size must be positive", v.key);
+                assert_eq!(a.sha256.len(), 64, "{} sha256 must be a digest", v.key);
+                assert!(
+                    a.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                    "{} sha256 must be lowercase hex",
+                    v.key
+                );
+            }
         }
+    }
+
+    /// The OCR package carries exactly the filenames `ppocr_v6_small` resolves.
+    #[test]
+    fn ocr_package_names_match_rapidocr() {
+        let ocr = find_variant("ocr").unwrap();
+        let files: Vec<_> = ocr.assets.iter().map(|a| a.file).collect();
+        for name in [
+            "PP-OCRv6_det_small.onnx",
+            "PP-OCRv6_rec_small.onnx",
+            "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+            "ppocrv6_dict.txt",
+        ] {
+            assert!(files.contains(&name), "missing {name}");
+        }
+        assert_eq!(files.len(), 4, "unexpected extra OCR assets");
     }
 
     #[test]
@@ -380,14 +528,14 @@ mod tests {
     }
 
     #[test]
-    fn url_and_expected_follow_the_variant() {
-        let v = sample_variant();
+    fn url_and_expected_follow_the_asset() {
+        let a = sample_asset();
         assert_eq!(
-            url(&v),
+            url(&a),
             "https://modelscope.cn/api/v1/models/ns/sample/repo\
              ?Revision=0123456789abcdef0123456789abcdef01234567&FilePath=sample.gguf"
         );
-        let e = expected(&v);
+        let e = expected(&a);
         assert_eq!(e.size, 123);
         assert_eq!(e.sha256, "abc123");
     }
@@ -412,11 +560,11 @@ mod tests {
         assert!(matches!(decide_state(false, false, false, 0), ModelState::Missing));
     }
 
-    /// Clearing one variant removes its GGUF and `.part` twin, spares the
-    /// other variants sharing the directory, and succeeds again when there
+    /// Clearing one asset removes it and its `.part` twin, spares the other
+    /// packages' files sharing the directory, and succeeds again when there
     /// is nothing left.
     #[test]
-    fn clear_models_removes_only_the_named_variant_and_is_idempotent() {
+    fn clear_models_removes_only_the_named_file_and_is_idempotent() {
         let dir = std::env::temp_dir().join(format!("t2w-clear-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.gguf");
@@ -428,9 +576,9 @@ mod tests {
 
         clear_models(&dir, "a.gguf").unwrap();
 
-        assert!(!a.exists(), "the GGUF should be gone");
+        assert!(!a.exists(), "the file should be gone");
         assert!(!part_path(&a).exists(), "the part file should be gone");
-        assert!(b.exists(), "the other variant stays");
+        assert!(b.exists(), "the other package's file stays");
         assert!(dir.join("unrelated.txt").exists(), "unrelated files stay");
 
         clear_models(&dir, "a.gguf").unwrap();

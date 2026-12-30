@@ -11,8 +11,11 @@ export type ModelState =
   | { state: "installed" }
   | { state: "ready" };
 
-/** One downloadable model variant; `size` is the full file size in bytes. */
-export type VariantStatus = { key: string; label: string; size: number } & ModelState;
+/** What a package is for: "translation" loads into the engine, "ocr" is used in place. */
+export type ModelKind = "translation" | "ocr";
+
+/** One downloadable model package; `size` is the full package size in bytes. */
+export type VariantStatus = { key: string; label: string; kind: ModelKind; size: number } & ModelState;
 
 /** `model_download` rejects with this when it was cancelled; the pause it caused is the whole story. */
 const CANCELLED = "cancelled: download cancelled";
@@ -109,11 +112,16 @@ export function useModel() {
 
   // An installed model loads as soon as the app sees it, so translating works from the
   // first try. Only the first such variant is tried, and only when nothing is ready
-  // yet, so a failed load (recorded in loadErrors) never retries in a loop.
+  // An installed translation model loads as soon as the app sees it, so
+  // translating works from the first try. Only the first such variant is
+  // tried, and only when nothing is ready yet, so a failed load (recorded in
+  // loadErrors) never retries in a loop. OCR packages need no load step.
   const ready = statuses?.some((s) => s.state === "ready") ?? false;
   useEffect(() => {
     if (ready) return;
-    const candidate = statuses?.find((s) => s.state === "installed" && !(s.key in loadErrors));
+    const candidate = statuses?.find(
+      (s) => s.state === "installed" && s.kind === "translation" && !(s.key in loadErrors),
+    );
     if (candidate) load(candidate.key);
   }, [statuses, ready, loadErrors, load]);
 

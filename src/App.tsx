@@ -48,7 +48,7 @@ export default function App() {
         <TranslatePane target={target} ready={model.ready} />
       </TabsContent>
       <TabsContent value="photo" className="min-h-0 flex-1 px-4 pb-2 data-[state=inactive]:hidden" forceMount>
-        <PhotoPane target={target} />
+        <PhotoPane target={target} ocr={model.statuses?.find((s) => s.kind === "ocr") ?? null} />
       </TabsContent>
       <TabsContent value="settings" className="min-h-0 flex-1">
         <SettingsPane model={model} />
