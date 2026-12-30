@@ -8,6 +8,8 @@ import {
   CameraIcon,
   MoveHorizontalIcon,
   MoveVerticalIcon,
+  PauseIcon,
+  PlayIcon,
   RefreshCwIcon,
   ScanIcon,
   Undo2Icon,
@@ -177,12 +179,16 @@ export function PhotoPane({
   const [image, setImage] = useState<{ url: string; name: string; file: File } | null>(null);
   const [boxes, setBoxes] = useState<OverlayLine[]>([]);
   const [busy, setBusy] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [avail, setAvail] = useState({ w: 0, h: 0 });
   const [natural, setNatural] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<FitMode>("both");
   const picker = useRef<HTMLInputElement>(null);
   const preparedRef = useRef<PreparedImage | null>(null);
   const sizer = useRef<HTMLDivElement>(null);
+  // Monotonic run token: messages from a stale run (e.g. after 换一张)
+  // must not paint onto the current image.
+  const runId = useRef(0);
 
   // Object URLs live until revoked. forceMount keeps this pane mounted while
   // its tab is hidden, so the cleanup fires when the image is replaced or the
@@ -226,6 +232,7 @@ export function PhotoPane({
     }
     setBoxes([]);
     preparedRef.current = null;
+    runId.current += 1;
     setNatural({ w: 0, h: 0 });
     const url = URL.createObjectURL(file);
     // The viewer (img included) only mounts once `fit` exists, so the
@@ -239,6 +246,11 @@ export function PhotoPane({
     setImage({ url, name: file.name, file });
   };
 
+  const togglePause = () => {
+    const next = !paused;
+    setPaused(next);
+    invoke("set_translation_paused", { paused: next });
+  };
   const run = async () => {
     if (!image || busy) return;
     if (!ocr || ocr.state !== "installed") {
@@ -246,12 +258,15 @@ export function PhotoPane({
       return;
     }
     setBusy(true);
+    setPaused(false);
     setBoxes([]);
+    const id = ++runId.current;
     try {
       const prepared = await prepareImage(image.file);
       preparedRef.current = prepared;
       const channel = new Channel<string>();
       channel.onmessage = (piece) => {
+        if (runId.current !== id) return;
         let line: { bbox: number[][]; text: string };
         try {
           line = JSON.parse(piece);
@@ -382,6 +397,11 @@ export function PhotoPane({
               <Button variant="ghost" onClick={() => picker.current?.click()}>
                 <RefreshCwIcon /> 换一张
               </Button>
+                {busy && (
+                  <Button variant="ghost" onClick={togglePause}>
+                    {paused ? <PlayIcon /> : <PauseIcon />} {paused ? "继续" : "暂停"}
+                  </Button>
+                )}
               <Button onClick={run} disabled={busy}>
                 {busy ? "翻译中…" : "识别并翻译"}
               </Button>

@@ -2,7 +2,7 @@
 //! to the Hy-MT translator. The pipeline is built lazily on first use from
 //! the files the `ocr` package puts on disk.
 
-use std::{io::Cursor, sync::Mutex};
+use std::{io::Cursor, sync::{Condvar, Mutex}};
 
 use base64::Engine as _;
 use image::{
@@ -23,6 +23,27 @@ impl Ocr {
     /// Drops the cached pipeline; the next call rebuilds it from disk.
     pub fn clear(&self) {
         *self.0.lock().unwrap() = None;
+    }
+}
+
+/// Gate that pauses the photo translation loop between lines: the flag is
+/// set while paused, and the condvar wakes the worker on resume.
+#[derive(Default)]
+pub struct TranslationPause(Mutex<bool>, Condvar);
+
+impl TranslationPause {
+    /// Blocks while the gate is paused; returns at once otherwise.
+    fn wait_if_paused(&self) {
+        let mut paused = self.0.lock().unwrap();
+        while *paused {
+            paused = self.1.wait(paused).unwrap();
+        }
+    }
+
+    /// Flips the gate and wakes every paused worker.
+    fn set(&self, paused: bool) {
+        *self.0.lock().unwrap() = paused;
+        self.1.notify_all();
     }
 }
 
@@ -99,10 +120,14 @@ pub fn ocr_translate(
     app: AppHandle,
     ocr: State<'_, Ocr>,
     engine: State<'_, Engine>,
+    gate: State<'_, TranslationPause>,
     image: String,
     target_lang: String,
     on_token: Channel<String>,
 ) -> Result<(), String> {
+    // A fresh run always starts running, even if the previous one was
+    // left paused and is still waiting between lines.
+    gate.set(false);
     let lang = TargetLang::new(&target_lang).map_err(|e| e.to_string())?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(image)
@@ -126,16 +151,20 @@ pub fn ocr_translate(
     let lines = ocr_lines(guard.as_mut().unwrap(), &rgb).map_err(|e| e.to_string())?;
     drop(guard);
 
-    let mut engine_guard = engine.0.lock().unwrap();
-    let translator = &mut engine_guard
-        .as_mut()
-        .ok_or("model not loaded: call model_load first")?
-        .translator;
     for line in lines {
+        // Lock per line, not per run: a paused run must not hold the
+        // translator hostage against text translations.
+        gate.wait_if_paused();
+        let mut engine_guard = engine.0.lock().unwrap();
+        let translator = &mut engine_guard
+            .as_mut()
+            .ok_or("model not loaded: call model_load first")?
+            .translator;
         let mut translated = String::new();
         translator
             .translate(&lang, &line.text, |piece| translated.push_str(piece))
             .map_err(|e| e.to_string())?;
+        drop(engine_guard);
         let payload = serde_json::to_string(&TranslatedLine {
             bbox: line.bbox,
             text: translated,
@@ -144,6 +173,13 @@ pub fn ocr_translate(
         let _ = on_token.send(payload);
     }
     Ok(())
+}
+
+/// Pauses or resumes the running photo translation: while paused, the
+/// worker waits between lines and the translator sits idle.
+#[tauri::command]
+pub fn set_translation_paused(gate: State<'_, TranslationPause>, paused: bool) {
+    gate.set(paused);
 }
 
 #[cfg(test)]
@@ -213,5 +249,31 @@ mod tests {
             json,
             r#"{"bbox":[[1.0,2.0],[3.0,2.0],[3.0,4.0],[1.0,4.0]],"text":"博物馆每天开放"}"#
         );
+    }
+
+    /// The pause gate must hold the worker between lines and release it
+    /// the moment the gate is opened.
+    #[test]
+    fn pause_gate_blocks_until_resumed() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let gate = Arc::new(TranslationPause::default());
+        gate.set(true);
+        let done = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let gate = gate.clone();
+            let done = done.clone();
+            std::thread::spawn(move || {
+                gate.wait_if_paused();
+                done.store(true, Ordering::SeqCst);
+            })
+        };
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!done.load(Ordering::SeqCst), "worker ran while paused");
+        gate.set(false);
+        worker.join().unwrap();
+        assert!(done.load(Ordering::SeqCst));
     }
 }
