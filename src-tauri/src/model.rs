@@ -38,6 +38,10 @@ pub struct Asset {
     pub(crate) repo: &'static str,
     /// Pinned git sha on ModelScope, so a download can never drift.
     pub(crate) revision: &'static str,
+    /// Where the file sits inside the repo; the `FilePath` of the URL. May
+    /// name a subdirectory; the file always lands flat in the models dir.
+    pub(crate) source: &'static str,
+    /// Name the file lands under in the app's models directory.
     pub(crate) file: &'static str,
     /// Size of `file` in bytes; downloads verify it.
     pub(crate) size: u64,
@@ -62,13 +66,11 @@ impl Variant {
 }
 
 /// Hy-MT2 GGUF variants, one file each.
-/// Hy-MT2 GGUF variants, one file each.
 const TENCENT_REV: &str = "ef1d40b8b315575d30d1eb6579996130b8fc0bb2";
 
-/// PaddleOCR ONNX assets from RapidOCR. The onnx files are pinned to the
-/// upstream v3.9.0 tag; the dictionary to the master commit it shipped with.
+/// PaddleOCR ONNX assets from RapidOCR, pinned to the master commit the
+/// upstream v3.9.0 tag shipped with — the revision that holds PP-OCRv6.
 const RAPID_REPO: &str = "RapidAI/RapidOCR";
-const RAPID_ONNX_REV: &str = "5e7407033d83e243f2bdcf08caa27ec281357c28";
 const RAPID_MASTER_REV: &str = "64de4be82d6cf31eb19986353f09e977c361d8bd";
 
 pub const VARIANTS: &[Variant] = &[
@@ -79,6 +81,7 @@ pub const VARIANTS: &[Variant] = &[
         assets: &[Asset {
             repo: "Tencent-Hunyuan/Hy-MT2-1.8B-GGUF",
             revision: TENCENT_REV,
+            source: "Hy-MT2-1.8B-Q4_K_M.gguf",
             file: "Hy-MT2-1.8B-Q4_K_M.gguf",
             size: 1_133_080_448,
             sha256: "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699",
@@ -91,6 +94,7 @@ pub const VARIANTS: &[Variant] = &[
         assets: &[Asset {
             repo: "Tencent-Hunyuan/Hy-MT2-1.8B-2Bit-GGUF",
             revision: TENCENT_REV,
+            source: "Hy-MT2-1.8B-2Bit.gguf",
             file: "Hy-MT2-1.8B-2Bit.gguf",
             size: 600_534_880,
             sha256: "dcc33bbae9b28d923c8c76a64f6157840841d26f8774f3dfd770d5fabeeb1cd7",
@@ -103,21 +107,24 @@ pub const VARIANTS: &[Variant] = &[
         assets: &[
             Asset {
                 repo: RAPID_REPO,
-                revision: RAPID_ONNX_REV,
+                revision: RAPID_MASTER_REV,
+                source: "onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx",
                 file: "PP-OCRv6_det_small.onnx",
                 size: 9_929_594,
                 sha256: "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
             },
             Asset {
                 repo: RAPID_REPO,
-                revision: RAPID_ONNX_REV,
+                revision: RAPID_MASTER_REV,
+                source: "onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx",
                 file: "PP-OCRv6_rec_small.onnx",
                 size: 21_234_383,
                 sha256: "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
             },
             Asset {
                 repo: RAPID_REPO,
-                revision: RAPID_ONNX_REV,
+                revision: RAPID_MASTER_REV,
+                source: "onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
                 file: "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
                 size: 585_532,
                 sha256: "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
@@ -125,6 +132,7 @@ pub const VARIANTS: &[Variant] = &[
             Asset {
                 repo: RAPID_REPO,
                 revision: RAPID_MASTER_REV,
+                source: "paddle/PP-OCRv6/rec/PP-OCRv6_rec_small/ppocrv6_dict.txt",
                 file: "ppocrv6_dict.txt",
                 size: 74_947,
                 sha256: "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
@@ -169,6 +177,9 @@ pub struct VariantStatus {
     kind: &'static str,
     /// Full package size, so the UI can show it in every state.
     size: u64,
+    /// Flattened, so the tagged enum's `state` lands on the status object
+    /// itself — the frontend switches on a string, not a nested object.
+    #[serde(flatten)]
     state: ModelState,
 }
 
@@ -423,7 +434,7 @@ fn clear_models(dir: &Path, file: &str) -> std::io::Result<()> {
 fn url(asset: &Asset) -> String {
     format!(
         "https://modelscope.cn/api/v1/models/{}/repo?Revision={}&FilePath={}",
-        asset.repo, asset.revision, asset.file
+        asset.repo, asset.revision, asset.source
     )
 }
 
@@ -454,6 +465,7 @@ mod tests {
         Asset {
             repo: "ns/sample",
             revision: "0123456789abcdef0123456789abcdef01234567",
+            source: "sample.gguf",
             file: "sample.gguf",
             size: 123,
             sha256: "abc123",
@@ -474,6 +486,7 @@ mod tests {
             for a in v.assets {
                 assert!(a.repo.contains('/'), "{} repo needs a namespace", v.key);
                 assert_eq!(a.revision.len(), 40, "{} revision must be a git sha", v.key);
+                assert!(!a.source.is_empty(), "{} source must be set", v.key);
                 assert!(
                     a.revision.chars().all(|c| c.is_ascii_hexdigit()),
                     "{} revision must be hex",
@@ -582,6 +595,52 @@ mod tests {
         assert!(dir.join("unrelated.txt").exists(), "unrelated files stay");
 
         clear_models(&dir, "a.gguf").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// The serialized `VariantStatus` is the IPC contract the settings UI is
+    /// built on: the frontend switches on a string `state`, so the tag must
+    /// sit flat on the status object, not nested under it.
+    #[test]
+    fn variant_status_serializes_with_a_flat_state_tag() {
+        let status = VariantStatus {
+            key: "q4_k_m",
+            label: "标准版 · Q4_K_M",
+            kind: Kind::Translation.as_str(),
+            size: 1_133_080_448,
+            state: ModelState::Paused { done: 5 },
+        };
+        assert_eq!(
+            serde_json::to_string(&status).unwrap(),
+            r#"{"key":"q4_k_m","label":"标准版 · Q4_K_M","kind":"translation","size":1133080448,"state":"paused","done":5}"#
+        );
+    }
+
+    /// Live proof that the registry URLs resolve and byte-verify through the
+    /// same `download` call the app uses. Heavy network traffic, so ignored
+    /// by default; run with `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "downloads the real OCR package from ModelScope"]
+    fn live_ocr_assets_download_from_modelscope() {
+        let dir = std::env::temp_dir().join("t2w-live-ocr-check");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ocr = find_variant("ocr").unwrap();
+        for a in ocr.assets {
+            let dest = dir.join(a.file);
+            tauri::async_runtime::block_on(download(
+                client(),
+                &url(a),
+                &dest,
+                &expected(a),
+                |_| {},
+            ))
+            .unwrap();
+            assert_eq!(
+                std::fs::metadata(&dest).unwrap().len(),
+                a.size,
+                "{} landed with the wrong size",
+                a.file
+            );
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
