@@ -29,6 +29,10 @@ import type { VariantStatus } from "@/lib/model";
 /** OCR reads fine at this longest side; it also bounds the IPC payload. */
 const MAX_SIDE = 1600;
 
+/** Viewer controls stay compact under a mouse but grow to a comfortable
+ * tap size on coarse-pointer (touch) devices. */
+const touchBtn = "pointer-coarse:size-10";
+const touchPill = "pointer-coarse:gap-1 pointer-coarse:p-1";
 /** How the image is fitted into the pane before any manual zoom. */
 type FitMode = "both" | "width" | "height" | "actual";
 
@@ -197,7 +201,7 @@ const OverlayBox = memo(function OverlayBox({
 }) {
   return (
     <div
-      className="absolute flex items-center justify-center overflow-hidden rounded-sm px-0.5 text-center leading-tight"
+      className="absolute flex select-none items-center justify-center overflow-hidden rounded-sm px-0.5 text-center leading-tight"
       style={{
         ...boxStyle(line, width, height, displayH),
         background: line.bg,
@@ -425,14 +429,14 @@ export function PhotoPane({
               {/* Fit modes as an icon-only segment: viewer controls, identical
                 on every screen size; the names live in title/aria. */}
               <div
-                className="order-2 flex items-center gap-0.5 rounded-lg border bg-background p-0.5 sm:order-1"
+                className={`order-2 flex items-center gap-0.5 rounded-lg border bg-background p-0.5 sm:order-1 ${touchPill}`}
                 role="group"
                 aria-label="视图缩放"
               >
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className={mode === "width" ? "bg-accent" : ""}
+                  className={`${touchBtn} ${mode === "width" ? "bg-accent" : ""}`}
                   title="适应宽度"
                   aria-label="适应宽度"
                   aria-pressed={mode === "width"}
@@ -443,7 +447,7 @@ export function PhotoPane({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className={mode === "height" ? "bg-accent" : ""}
+                  className={`${touchBtn} ${mode === "height" ? "bg-accent" : ""}`}
                   title="适应高度"
                   aria-label="适应高度"
                   aria-pressed={mode === "height"}
@@ -454,7 +458,7 @@ export function PhotoPane({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className={mode === "actual" ? "bg-accent" : ""}
+                  className={`${touchBtn} ${mode === "actual" ? "bg-accent" : ""}`}
                   title="1:1 原始大小"
                   aria-label="1:1 原始大小"
                   aria-pressed={mode === "actual"}
@@ -465,7 +469,7 @@ export function PhotoPane({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className={mode === "both" ? "bg-accent" : ""}
+                  className={`${touchBtn} ${mode === "both" ? "bg-accent" : ""}`}
                   title="重置视图"
                   aria-label="重置视图"
                   aria-pressed={mode === "both"}
@@ -500,7 +504,7 @@ export function PhotoPane({
                 cross-fades this group; the image region above stays silent. */}
               <ViewTransition>
                 <div className="order-3 flex flex-1 items-center gap-2 sm:flex-none">
-                  <Button
+                  <Button className="pointer-coarse:h-10"
                     variant="ghost"
                     title="换一张" aria-label="换一张" onClick={() => picker.current?.click()}
                   >
@@ -509,14 +513,14 @@ export function PhotoPane({
                   </Button>
                   {busy && (
                     <Button
-                      variant="ghost"
+                      variant="ghost" className="pointer-coarse:h-10"
                       title="取消" aria-label="取消" onClick={cancelRun}
                     >
                       <XIcon />
                       <span className="hidden sm:inline">取消</span>
                     </Button>
                   )}
-                  <Button className="flex-1 sm:flex-none" onClick={run} disabled={busy}>
+                  <Button className="flex-1 sm:flex-none pointer-coarse:h-10" onClick={run} disabled={busy}>
                     {busy ? "翻译中…" : "识别并翻译"}
                   </Button>
                 </div>
@@ -545,7 +549,7 @@ export function PhotoPane({
                 拍下路牌、菜单或文档，把图中的文字就地换成
                 {languageLabel(target)}
               </p>
-              <Button onClick={() => picker.current?.click()}>
+              <Button className="pointer-coarse:h-10" onClick={() => picker.current?.click()}>
                 拍照或选择图片
               </Button>
               <span className="text-sm text-muted-foreground">
