@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useState } from "react";
+import { startTransition, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 /** Mirrors the Rust `ModelState` enum (tag "state"). */
@@ -99,10 +99,15 @@ export function useModel() {
     const unlisten = listen<{ key: string; done: number; total: number }>(
       "model://progress",
       ({ payload }) =>
-        setStatuses(
-          (prev) =>
-            prev?.map((s) => (s.key === payload.key ? { ...s, state: "downloading", done: payload.done } : s)) ??
-            prev,
+        // Progress arrives many times a second; mark the coalesced update
+        // non-urgent so streaming chunks never block a click.
+        startTransition(() =>
+          setStatuses(
+            (prev) =>
+              prev?.map((s) =>
+                s.key === payload.key ? { ...s, state: "downloading", done: payload.done } : s,
+              ) ?? prev,
+          ),
         ),
     );
     return () => {

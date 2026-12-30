@@ -40,12 +40,12 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Engine::default())
         .manage(ModelDownload::default())
-        .manage(ocr::TranslationPause::default())
+        .manage(ocr::TranslationCancel::default())
         .manage(ocr::Ocr::default())
         .invoke_handler(tauri::generate_handler![
             translate,
             ocr::ocr_translate,
-            ocr::set_translation_paused,
+            ocr::cancel_translation,
             model_status,
             model_download,
             model_cancel,

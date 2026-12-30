@@ -2,7 +2,10 @@
 //! to the Hy-MT translator. The pipeline is built lazily on first use from
 //! the files the `ocr` package puts on disk.
 
-use std::{io::Cursor, sync::{Condvar, Mutex}};
+use std::{
+    io::Cursor,
+    sync::{atomic::{AtomicBool, Ordering}, Mutex},
+};
 
 use base64::Engine as _;
 use image::{
@@ -26,26 +29,11 @@ impl Ocr {
     }
 }
 
-/// Gate that pauses the photo translation loop between lines: the flag is
-/// set while paused, and the condvar wakes the worker on resume.
+/// Flag that cancels the photo translation: the worker checks it between
+/// lines and stops, keeping the lines already streamed. Cleared at the
+/// start of each run, so a stale request cannot kill the next run.
 #[derive(Default)]
-pub struct TranslationPause(Mutex<bool>, Condvar);
-
-impl TranslationPause {
-    /// Blocks while the gate is paused; returns at once otherwise.
-    fn wait_if_paused(&self) {
-        let mut paused = self.0.lock().unwrap();
-        while *paused {
-            paused = self.1.wait(paused).unwrap();
-        }
-    }
-
-    /// Flips the gate and wakes every paused worker.
-    fn set(&self, paused: bool) {
-        *self.0.lock().unwrap() = paused;
-        self.1.notify_all();
-    }
-}
+pub struct TranslationCancel(pub AtomicBool);
 
 /// Fails when an image cannot be turned into text.
 #[derive(Debug, thiserror::Error)]
@@ -120,14 +108,13 @@ pub fn ocr_translate(
     app: AppHandle,
     ocr: State<'_, Ocr>,
     engine: State<'_, Engine>,
-    gate: State<'_, TranslationPause>,
+    cancel: State<'_, TranslationCancel>,
     image: String,
     target_lang: String,
     on_token: Channel<String>,
 ) -> Result<(), String> {
-    // A fresh run always starts running, even if the previous one was
-    // left paused and is still waiting between lines.
-    gate.set(false);
+    // A stale cancel request from a previous run must not kill this one.
+    cancel.0.store(false, Ordering::Relaxed);
     let lang = TargetLang::new(&target_lang).map_err(|e| e.to_string())?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(image)
@@ -152,9 +139,11 @@ pub fn ocr_translate(
     drop(guard);
 
     for line in lines {
-        // Lock per line, not per run: a paused run must not hold the
-        // translator hostage against text translations.
-        gate.wait_if_paused();
+        // Cancel between lines: everything painted so far stays on the
+        // image, and the run ends without an error.
+        if cancel.0.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         let mut engine_guard = engine.0.lock().unwrap();
         let translator = &mut engine_guard
             .as_mut()
@@ -175,11 +164,11 @@ pub fn ocr_translate(
     Ok(())
 }
 
-/// Pauses or resumes the running photo translation: while paused, the
-/// worker waits between lines and the translator sits idle.
+/// Cancels the running photo translation: the worker stops between lines,
+/// keeping the lines already streamed to the frontend.
 #[tauri::command]
-pub fn set_translation_paused(gate: State<'_, TranslationPause>, paused: bool) {
-    gate.set(paused);
+pub fn cancel_translation(cancel: State<'_, TranslationCancel>) {
+    cancel.0.store(true, Ordering::Relaxed);
 }
 
 #[cfg(test)]
@@ -254,26 +243,31 @@ mod tests {
     /// The pause gate must hold the worker between lines and release it
     /// the moment the gate is opened.
     #[test]
-    fn pause_gate_blocks_until_resumed() {
-        use std::sync::atomic::{AtomicBool, Ordering};
+    /// The cancel flag must stop the worker at the next line boundary, so
+    /// an in-flight translation finishes but no further work starts.
+    #[test]
+    fn cancel_stops_the_worker_between_lines() {
+        use std::sync::atomic::AtomicUsize;
         use std::sync::Arc;
-        use std::time::Duration;
 
-        let gate = Arc::new(TranslationPause::default());
-        gate.set(true);
-        let done = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(TranslationCancel::default());
+        let served = Arc::new(AtomicUsize::new(0));
         let worker = {
-            let gate = gate.clone();
-            let done = done.clone();
+            let (cancel, served) = (cancel.clone(), served.clone());
             std::thread::spawn(move || {
-                gate.wait_if_paused();
-                done.store(true, Ordering::SeqCst);
+                for _ in 0..100 {
+                    if cancel.0.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    served.fetch_add(1, Ordering::Relaxed);
+                }
             })
         };
-        std::thread::sleep(Duration::from_millis(150));
-        assert!(!done.load(Ordering::SeqCst), "worker ran while paused");
-        gate.set(false);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        cancel.0.store(true, Ordering::Relaxed);
         worker.join().unwrap();
-        assert!(done.load(Ordering::SeqCst));
+        let count = served.load(Ordering::Relaxed);
+        assert!(count < 100, "worker ignored the cancel flag: {count} lines");
     }
 }

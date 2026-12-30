@@ -1,4 +1,9 @@
-import { useState } from "react";
+import {
+  addTransitionType,
+  startTransition,
+  useState,
+  ViewTransition,
+} from "react";
 import { CameraIcon, LanguagesIcon, SettingsIcon } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -27,32 +32,59 @@ export default function App() {
   return (
     <Tabs
       value={tab}
-      onValueChange={(v) => setTab(v as TabValue)}
+      onValueChange={(v) =>
+        startTransition(() => {
+          addTransitionType("tab-switch");
+          setTab(v as TabValue);
+        })
+      }
       className="flex h-dvh flex-col"
     >
       {tab !== "settings" && (
-        <header className="flex items-center justify-between gap-4 px-4 pb-1 pt-3">
-          <h1 className="text-lg font-semibold">
-            {tab === "text" ? "文本翻译" : "拍照翻译"}
-          </h1>
-          <div className="flex items-center gap-2">
-            <Label htmlFor="target" className="text-muted-foreground">
-              译成
-            </Label>
-            <LanguagePicker target={target} onTarget={setTarget} />
-          </div>
-        </header>
+        <ViewTransition enter="fade-in" exit="fade-out" default="none">
+          <header className="flex items-center justify-between gap-4 px-4 pb-1 pt-3">
+            <h1 className="text-lg font-semibold">
+              {tab === "text" ? "文本翻译" : "拍照翻译"}
+            </h1>
+            <div className="flex items-center gap-2">
+              <Label htmlFor="target" className="text-muted-foreground">
+                译成
+              </Label>
+              <LanguagePicker target={target} onTarget={setTarget} />
+            </div>
+          </header>
+        </ViewTransition>
       )}
 
-      <TabsContent value="text" className="min-h-0 flex-1 px-4 pb-2 data-[state=inactive]:hidden" forceMount>
-        <TranslatePane target={target} ready={model.ready} />
-      </TabsContent>
-      <TabsContent value="photo" className="min-h-0 flex-1 px-4 pb-2 data-[state=inactive]:hidden" forceMount>
-        <PhotoPane target={target} ocr={model.statuses?.find((s) => s.kind === "ocr") ?? null} />
-      </TabsContent>
-      <TabsContent value="settings" className="min-h-0 flex-1">
-        <SettingsPane model={model} />
-      </TabsContent>
+      {/* Tab region: a tagged `tab-switch` update cross-fades the panes;
+          all other transitions (download progress, busy flips) stay silent. */}
+      <ViewTransition
+        update={{ "tab-switch": "fade", default: "none" }}
+        default="none"
+      >
+        <div className="flex min-h-0 flex-1 flex-col">
+          <TabsContent
+            value="text"
+            className="min-h-0 flex-1 px-4 pb-2 data-[state=inactive]:hidden"
+            forceMount
+          >
+            <TranslatePane target={target} ready={model.ready} />
+          </TabsContent>
+          <TabsContent
+            value="photo"
+            className="min-h-0 flex-1 px-4 pb-2 data-[state=inactive]:hidden"
+            forceMount
+          >
+            <PhotoPane
+              target={target}
+              ocr={model.statuses?.find((s) => s.kind === "ocr") ?? null}
+            />
+          </TabsContent>
+          <TabsContent value="settings" className="min-h-0 flex-1">
+            <SettingsPane model={model} />
+          </TabsContent>
+        </div>
+      </ViewTransition>
 
       <TabsList className="w-full justify-around border-t bg-background h-[calc(3.5rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)]">
         {TABS.map(({ value, label, icon: Icon }) => (

@@ -1,15 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { invoke, Channel } from "@tauri-apps/api/core";
 import {
-  TransformWrapper,
-  TransformComponent,
-} from "react-zoom-pan-pinch";
+  memo,
+  startTransition,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  ViewTransition,
+  type CSSProperties,
+} from "react";
+import { invoke, Channel } from "@tauri-apps/api/core";
+import { TransformWrapper, TransformComponent } from "react-zoom-pan-pinch";
 import {
   CameraIcon,
   MoveHorizontalIcon,
   MoveVerticalIcon,
-  PauseIcon,
-  PlayIcon,
+  XIcon,
   RefreshCwIcon,
   ScanIcon,
   Undo2Icon,
@@ -58,7 +63,10 @@ async function prepareImage(file: File): Promise<PreparedImage> {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const scale = Math.min(
+      1,
+      MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight),
+    );
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(img.naturalWidth * scale);
     canvas.height = Math.round(img.naturalHeight * scale);
@@ -76,7 +84,12 @@ async function prepareImage(file: File): Promise<PreparedImage> {
     for (let i = 0; i < bytes.length; i += 0x8000) {
       binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     }
-    return { base64: btoa(binary), width: canvas.width, height: canvas.height, canvas };
+    return {
+      base64: btoa(binary),
+      width: canvas.width,
+      height: canvas.height,
+      canvas,
+    };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -87,7 +100,10 @@ async function prepareImage(file: File): Promise<PreparedImage> {
  * so the 4-bit-per-channel mode lands on the fill around the text. The text
  * color then contrasts against it.
  */
-function boxColors(canvas: HTMLCanvasElement, bbox: number[][]): { bg: string; fg: string } {
+function boxColors(
+  canvas: HTMLCanvasElement,
+  bbox: number[][],
+): { bg: string; fg: string } {
   const xs = bbox.map((p) => p[0]);
   const ys = bbox.map((p) => p[1]);
   const x = Math.max(0, Math.floor(Math.min(...xs)));
@@ -96,35 +112,32 @@ function boxColors(canvas: HTMLCanvasElement, bbox: number[][]): { bg: string; f
   const h = Math.min(canvas.height - y, Math.ceil(Math.max(...ys)) - y);
   if (w <= 0 || h <= 0) return { bg: "#ffffff", fg: "#1a1a1a" };
   const data = canvas.getContext("2d")!.getImageData(x, y, w, h).data;
-  const counts = new Map<number, number>();
+  // One pass: accumulate per-bucket color sums, then take the largest bucket.
+  const buckets = new Map<
+    number,
+    { n: number; r: number; g: number; b: number }
+  >();
   for (let i = 0; i < data.length; i += 4) {
-    const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  let best = 0;
-  let bestCount = 0;
-  for (const [key, count] of counts) {
-    if (count > bestCount) {
-      best = key;
-      bestCount = count;
+    const key =
+      ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+    const acc = buckets.get(key);
+    if (acc) {
+      acc.n += 1;
+      acc.r += data[i];
+      acc.g += data[i + 1];
+      acc.b += data[i + 2];
+    } else {
+      buckets.set(key, { n: 1, r: data[i], g: data[i + 1], b: data[i + 2] });
     }
   }
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  let n = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
-    if (key === best) {
-      r += data[i];
-      g += data[i + 1];
-      b += data[i + 2];
-      n += 1;
-    }
+  let best: { n: number; r: number; g: number; b: number } | undefined;
+  for (const acc of buckets.values()) {
+    if (!best || acc.n > best.n) best = acc;
   }
-  r = Math.round(r / n);
-  g = Math.round(g / n);
-  b = Math.round(b / n);
+  if (!best) return { bg: "#ffffff", fg: "#1a1a1a" };
+  const r = Math.round(best.r / best.n);
+  const g = Math.round(best.g / best.n);
+  const b = Math.round(best.b / best.n);
   const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
   return {
     bg: `rgb(${r} ${g} ${b})`,
@@ -169,6 +182,32 @@ function boxStyle(
   };
 }
 
+/** One painted box. Memoized: appending a line must not recompute the others. */
+const OverlayBox = memo(function OverlayBox({
+  line,
+  width,
+  height,
+  displayH,
+}: {
+  line: OverlayLine;
+  width: number;
+  height: number;
+  displayH: number;
+}) {
+  return (
+    <div
+      className="absolute flex items-center justify-center overflow-hidden rounded-sm px-0.5 text-center leading-tight"
+      style={{
+        ...boxStyle(line, width, height, displayH),
+        background: line.bg,
+        color: line.fg,
+      }}
+    >
+      {line.text}
+    </div>
+  );
+});
+
 export function PhotoPane({
   target,
   ocr,
@@ -176,10 +215,13 @@ export function PhotoPane({
   target: Language;
   ocr: VariantStatus | null;
 }) {
-  const [image, setImage] = useState<{ url: string; name: string; file: File } | null>(null);
+  const [image, setImage] = useState<{
+    url: string;
+    name: string;
+    file: File;
+  } | null>(null);
   const [boxes, setBoxes] = useState<OverlayLine[]>([]);
   const [busy, setBusy] = useState(false);
-  const [paused, setPaused] = useState(false);
   const [avail, setAvail] = useState({ w: 0, h: 0 });
   const [natural, setNatural] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<FitMode>("both");
@@ -193,9 +235,12 @@ export function PhotoPane({
   // Object URLs live until revoked. forceMount keeps this pane mounted while
   // its tab is hidden, so the cleanup fires when the image is replaced or the
   // app itself tears the pane down — never on a mere tab switch.
-  useEffect(() => () => {
-    if (image) URL.revokeObjectURL(image.url);
-  }, [image]);
+  useEffect(
+    () => () => {
+      if (image) URL.revokeObjectURL(image.url);
+    },
+    [image],
+  );
 
   // The available box for the image (the pane's content area), re-measured
   // on every resize.
@@ -230,26 +275,30 @@ export function PhotoPane({
       toast.error("请选择图片文件");
       return;
     }
-    setBoxes([]);
-    preparedRef.current = null;
-    runId.current += 1;
-    setNatural({ w: 0, h: 0 });
-    const url = URL.createObjectURL(file);
-    // The viewer (img included) only mounts once `fit` exists, so the
-    // dimensions come from a decode probe instead of the img's onLoad.
-    const probe = new Image();
-    probe.src = url;
-    probe
-      .decode()
-      .then(() => setNatural({ w: probe.naturalWidth, h: probe.naturalHeight }))
-      .catch(() => toast.error("图片解码失败"));
-    setImage({ url, name: file.name, file });
+    // The image↔empty-state swap animates via ViewTransition, so the state
+    // flips run inside a transition.
+    startTransition(() => {
+      setBoxes([]);
+      preparedRef.current = null;
+      runId.current += 1;
+      setNatural({ w: 0, h: 0 });
+      const url = URL.createObjectURL(file);
+      // The viewer (img included) only mounts once `fit` exists, so the
+      // dimensions come from a decode probe instead of the img's onLoad.
+      const probe = new Image();
+      probe.src = url;
+      probe
+        .decode()
+        .then(() =>
+          setNatural({ w: probe.naturalWidth, h: probe.naturalHeight }),
+        )
+        .catch(() => toast.error("图片解码失败"));
+      setImage({ url, name: file.name, file });
+    });
   };
 
-  const togglePause = () => {
-    const next = !paused;
-    setPaused(next);
-    invoke("set_translation_paused", { paused: next });
+  const cancelRun = () => {
+    invoke("cancel_translation");
   };
   const run = async () => {
     if (!image || busy) return;
@@ -257,8 +306,7 @@ export function PhotoPane({
       toast.error("识图模型未下载，请先到 设置 → 识图模型 下载");
       return;
     }
-    setBusy(true);
-    setPaused(false);
+    startTransition(() => setBusy(true));
     setBoxes([]);
     const id = ++runId.current;
     try {
@@ -284,7 +332,7 @@ export function PhotoPane({
     } catch (e) {
       toast.error(String(e));
     } finally {
-      setBusy(false);
+      startTransition(() => setBusy(false));
     }
   };
 
@@ -301,131 +349,151 @@ export function PhotoPane({
         }}
       />
       {image ? (
-        <>
-          <div className="min-h-0 flex-1 rounded-lg border bg-muted/30 p-2">
-            <div
-              ref={sizer}
-              className="relative h-full w-full overflow-hidden"
-            >
-              {fit && (
-                <TransformWrapper
-                  key={`${image.url}-${mode}`}
-                  minScale={0.2}
-                  maxScale={10}
-                  centerOnInit
-                  centerZoomedOut
-                  doubleClick={{ mode: "zoomIn", step: 2 }}
-                >
-                  <TransformComponent
-                    wrapperStyle={{ width: "100%", height: "100%" }}
-                    contentStyle={{ width: fit.w, height: fit.h }}
-                  >
-                    <div
-                      className="relative"
-                      style={{ width: fit.w, height: fit.h }}
-                    >
-                      <img
-                        src={image.url}
-                        alt={image.name}
-                        onLoad={(e) => {
-                          const el = e.currentTarget;
-                          setNatural({ w: el.naturalWidth, h: el.naturalHeight });
-                        }}
-                        className="block h-full w-full"
-                        draggable={false}
-                      />
-                      {boxes.map((line, i) => (
-                        <div
-                          key={i}
-                          className="absolute flex items-center justify-center overflow-hidden rounded-sm px-0.5 text-center leading-tight"
-                          style={{
-                            ...boxStyle(
-                              line,
-                              preparedRef.current?.width ?? 1,
-                              preparedRef.current?.height ?? 1,
-                              fit.h,
-                            ),
-                            background: line.bg,
-                            color: line.fg,
-                          }}
-                        >
-                          {line.text}
-                        </div>
-                      ))}
-                    </div>
-                  </TransformComponent>
-                </TransformWrapper>
-              )}
-            </div>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                className={mode === "width" ? "bg-accent" : ""}
-                onClick={() => setMode("width")}
-              >
-                <MoveHorizontalIcon /> 适应宽度
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className={mode === "height" ? "bg-accent" : ""}
-                onClick={() => setMode("height")}
-              >
-                <MoveVerticalIcon /> 适应高度
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className={mode === "actual" ? "bg-accent" : ""}
-                onClick={() => setMode("actual")}
-              >
-                <ScanIcon /> 1:1
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className={mode === "both" ? "bg-accent" : ""}
-                onClick={() => setMode("both")}
-              >
-                <Undo2Icon /> 重置
-              </Button>
-            </div>
-            <div className="flex gap-2">
-              <Button variant="ghost" onClick={() => picker.current?.click()}>
-                <RefreshCwIcon /> 换一张
-              </Button>
-                {busy && (
-                  <Button variant="ghost" onClick={togglePause}>
-                    {paused ? <PlayIcon /> : <PauseIcon />} {paused ? "继续" : "暂停"}
-                  </Button>
-                )}
-              <Button onClick={run} disabled={busy}>
-                {busy ? "翻译中…" : "识别并翻译"}
-              </Button>
-            </div>
-          </div>
-        </>
-      ) : (
-        <Card
-          className="flex min-h-0 flex-1 items-center justify-center border-dashed"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            take(e.dataTransfer.files[0]);
-          }}
+        <ViewTransition
+          enter="fade-in"
+          exit="fade-out"
+          update="none"
+          default="none"
         >
-          <CardContent className="flex flex-col items-center gap-3 text-center">
-            <CameraIcon className="size-10 text-muted-foreground" />
-            <p className="text-muted-foreground">
-              拍下路牌、菜单或文档，把图中的文字就地换成{languageLabel(target)}
-            </p>
-            <Button onClick={() => picker.current?.click()}>拍照或选择图片</Button>
-            <span className="text-sm text-muted-foreground">也可以把图片拖到这里</span>
-          </CardContent>
-        </Card>
+          <div className="flex min-h-0 flex-1 flex-col gap-3">
+            <div className="min-h-0 flex-1 rounded-lg border bg-muted/30 p-2">
+              <div
+                ref={sizer}
+                className="relative h-full w-full overflow-hidden"
+              >
+                {fit && (
+                  <TransformWrapper
+                    key={`${image.url}-${mode}`}
+                    minScale={0.2}
+                    maxScale={10}
+                    centerOnInit
+                    centerZoomedOut
+                    doubleClick={{ mode: "zoomIn", step: 2 }}
+                  >
+                    <TransformComponent
+                      wrapperStyle={{ width: "100%", height: "100%" }}
+                      contentStyle={{ width: fit.w, height: fit.h }}
+                    >
+                      <div
+                        className="relative"
+                        style={{ width: fit.w, height: fit.h }}
+                      >
+                        <img
+                          src={image.url}
+                          alt={image.name}
+                          onLoad={(e) => {
+                            const el = e.currentTarget;
+                            setNatural({
+                              w: el.naturalWidth,
+                              h: el.naturalHeight,
+                            });
+                          }}
+                          className="block h-full w-full"
+                          draggable={false}
+                        />
+                        {boxes.map((line, i) => (
+                          <OverlayBox
+                            key={i}
+                            line={line}
+                            width={preparedRef.current?.width ?? 1}
+                            height={preparedRef.current?.height ?? 1}
+                            displayH={fit.h}
+                          />
+                        ))}
+                      </div>
+                    </TransformComponent>
+                  </TransformWrapper>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={mode === "width" ? "bg-accent" : ""}
+                  onClick={() => setMode("width")}
+                >
+                  <MoveHorizontalIcon /> 适应宽度
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={mode === "height" ? "bg-accent" : ""}
+                  onClick={() => setMode("height")}
+                >
+                  <MoveVerticalIcon /> 适应高度
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={mode === "actual" ? "bg-accent" : ""}
+                  onClick={() => setMode("actual")}
+                >
+                  <ScanIcon /> 1:1
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={mode === "both" ? "bg-accent" : ""}
+                  onClick={() => setMode("both")}
+                >
+                  <Undo2Icon /> 重置
+                </Button>
+              </div>
+              {/* Bare VT: the idle↔busy button swap (取消 mount + label change)
+                cross-fades this group; the image region above stays silent. */}
+              <ViewTransition>
+                <div className="flex gap-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => picker.current?.click()}
+                  >
+                    <RefreshCwIcon /> 换一张
+                  </Button>
+                  {busy && (
+                    <Button variant="ghost" onClick={cancelRun}>
+                      <XIcon /> 取消
+                    </Button>
+                  )}
+                  <Button onClick={run} disabled={busy}>
+                    {busy ? "翻译中…" : "识别并翻译"}
+                  </Button>
+                </div>
+              </ViewTransition>
+            </div>
+          </div>
+        </ViewTransition>
+      ) : (
+        <ViewTransition
+          enter="fade-in"
+          exit="fade-out"
+          update="none"
+          default="none"
+        >
+          <Card
+            className="flex min-h-0 flex-1 items-center justify-center border-dashed"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              take(e.dataTransfer.files[0]);
+            }}
+          >
+            <CardContent className="flex flex-col items-center gap-3 text-center">
+              <CameraIcon className="size-10 text-muted-foreground" />
+              <p className="text-muted-foreground">
+                拍下路牌、菜单或文档，把图中的文字就地换成
+                {languageLabel(target)}
+              </p>
+              <Button onClick={() => picker.current?.click()}>
+                拍照或选择图片
+              </Button>
+              <span className="text-sm text-muted-foreground">
+                也可以把图片拖到这里
+              </span>
+            </CardContent>
+          </Card>
+        </ViewTransition>
       )}
     </div>
   );
