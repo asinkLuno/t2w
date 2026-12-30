@@ -18,9 +18,11 @@ import {
   RefreshCwIcon,
   ScanIcon,
   Undo2Icon,
+  LoaderCircleIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { Card, CardContent } from "@/components/ui/card";
 import { languageLabel, type Language } from "@/lib/languages";
 import type { VariantStatus } from "@/lib/model";
@@ -222,6 +224,9 @@ export function PhotoPane({
   } | null>(null);
   const [boxes, setBoxes] = useState<OverlayLine[]>([]);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(
+    null,
+  );
   const [avail, setAvail] = useState({ w: 0, h: 0 });
   const [natural, setNatural] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<FitMode>("both");
@@ -279,6 +284,7 @@ export function PhotoPane({
     // flips run inside a transition.
     startTransition(() => {
       setBoxes([]);
+      setProgress(null);
       preparedRef.current = null;
       runId.current += 1;
       setNatural({ w: 0, h: 0 });
@@ -308,6 +314,7 @@ export function PhotoPane({
     }
     startTransition(() => setBusy(true));
     setBoxes([]);
+    setProgress(null);
     const id = ++runId.current;
     try {
       const prepared = await prepareImage(image.file);
@@ -315,14 +322,23 @@ export function PhotoPane({
       const channel = new Channel<string>();
       channel.onmessage = (piece) => {
         if (runId.current !== id) return;
-        let line: { bbox: number[][]; text: string };
+        let msg: { total?: number; bbox?: number[][]; text?: string };
         try {
-          line = JSON.parse(piece);
+          msg = JSON.parse(piece);
         } catch {
           return;
         }
-        const { bg, fg } = boxColors(prepared.canvas, line.bbox);
-        setBoxes((prev) => [...prev, { ...line, bg, fg }]);
+        const { total, bbox, text } = msg;
+        // The run opens with one announcement of the line count, then one
+        // payload per translated line.
+        if (typeof total === "number") {
+          setProgress({ done: 0, total });
+          return;
+        }
+        if (!bbox || typeof text !== "string") return;
+        const { bg, fg } = boxColors(prepared.canvas, bbox);
+        setBoxes((prev) => [...prev, { bbox, text, bg, fg }]);
+        setProgress((p) => (p ? { ...p, done: p.done + 1 } : p));
       };
       await invoke("ocr_translate", {
         image: prepared.base64,
@@ -441,6 +457,28 @@ export function PhotoPane({
                   <Undo2Icon /> 重置
                 </Button>
               </div>
+              {/* Run progress, between the fit controls and the actions.
+                OCR has no line-level signal, so until the backend announces
+                the line total this is a plain busy indicator. */}
+              {busy && (
+                <div className="flex min-w-0 flex-1 items-center gap-3 px-2">
+                  {progress ? (
+                    <>
+                      <Progress
+                        value={(progress.done / progress.total) * 100}
+                      />
+                      <span className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                        {progress.done}/{progress.total}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <LoaderCircleIcon className="size-4 animate-spin" />
+                      正在识别文字…
+                    </span>
+                  )}
+                </div>
+              )}
               {/* Bare VT: the idle↔busy button swap (取消 mount + label change)
                 cross-fades this group; the image region above stays silent. */}
               <ViewTransition>

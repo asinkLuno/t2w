@@ -98,6 +98,13 @@ struct TranslatedLine {
     text: String,
 }
 
+/// Announces how many lines will be translated, as its own message before
+/// the first translated line, so the frontend can show a progress bar.
+#[derive(serde::Serialize)]
+struct ProgressTotal {
+    total: usize,
+}
+
 /// Recognizes text in a base64-encoded image line by line, then streams
 /// the Hy-MT translation of each line as one JSON object, so the frontend
 /// can paint every translation over its original box on the image.
@@ -138,6 +145,12 @@ pub fn ocr_translate(
     let lines = ocr_lines(guard.as_mut().unwrap(), &rgb).map_err(|e| e.to_string())?;
     drop(guard);
 
+    // The line total goes out first, so the frontend can show a determinate
+    // progress bar over the loop that follows.
+    let _ = on_token.send(
+        serde_json::to_string(&ProgressTotal { total: lines.len() })
+            .expect("ProgressTotal is plain data"),
+    );
     for line in lines {
         // Cancel between lines: everything painted so far stays on the
         // image, and the run ends without an error.
@@ -240,9 +253,6 @@ mod tests {
         );
     }
 
-    /// The pause gate must hold the worker between lines and release it
-    /// the moment the gate is opened.
-    #[test]
     /// The cancel flag must stop the worker at the next line boundary, so
     /// an in-flight translation finishes but no further work starts.
     #[test]
@@ -269,5 +279,13 @@ mod tests {
         worker.join().unwrap();
         let count = served.load(Ordering::Relaxed);
         assert!(count < 100, "worker ignored the cancel flag: {count} lines");
+    }
+
+    /// The progress protocol the frontend consumes: the line total goes out
+    /// as its own message, before any translated line.
+    #[test]
+    fn progress_total_serializes_its_count() {
+        let json = serde_json::to_string(&ProgressTotal { total: 7 }).unwrap();
+        assert_eq!(json, r#"{"total":7}"#);
     }
 }
