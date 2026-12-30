@@ -1,15 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
-import {
-  CameraIcon,
-  PanelRightCloseIcon,
-  PanelRightOpenIcon,
-  RefreshCwIcon,
-} from "lucide-react";
+import { CameraIcon, RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Textarea } from "@/components/ui/textarea";
 import { languageLabel, type Language } from "@/lib/languages";
 import type { VariantStatus } from "@/lib/model";
 
@@ -167,9 +161,7 @@ export function PhotoPane({
   ocr: VariantStatus | null;
 }) {
   const [image, setImage] = useState<{ url: string; name: string; file: File } | null>(null);
-  const [output, setOutput] = useState("");
   const [boxes, setBoxes] = useState<OverlayLine[]>([]);
-  const [showText, setShowText] = useState(true);
   const [busy, setBusy] = useState(false);
   const [avail, setAvail] = useState({ w: 0, h: 0 });
   const [natural, setNatural] = useState({ w: 0, h: 0 });
@@ -185,7 +177,7 @@ export function PhotoPane({
   }, [image]);
 
   // The available box for the image (the pane's content area), re-measured
-  // on every resize — including the text pane toggle, which reflows it.
+  // on every resize.
   useEffect(() => {
     const el = sizer.current;
     if (!el) return;
@@ -211,7 +203,6 @@ export function PhotoPane({
       toast.error("请选择图片文件");
       return;
     }
-    setOutput("");
     setBoxes([]);
     preparedRef.current = null;
     setImage({ url: URL.createObjectURL(file), name: file.name, file });
@@ -225,7 +216,6 @@ export function PhotoPane({
     }
     setBusy(true);
     setBoxes([]);
-    setOutput("");
     try {
       const prepared = await prepareImage(image.file);
       preparedRef.current = prepared;
@@ -239,7 +229,6 @@ export function PhotoPane({
         }
         const { bg, fg } = boxColors(prepared.canvas, line.bbox);
         setBoxes((prev) => [...prev, { ...line, bg, fg }]);
-        setOutput((prev) => (prev ? `${prev}\n${line.text}` : line.text));
       };
       await invoke("ocr_translate", {
         image: prepared.base64,
@@ -267,67 +256,47 @@ export function PhotoPane({
       />
       {image ? (
         <>
-          <div
-            className={`grid min-h-0 flex-1 gap-3 ${showText ? "md:grid-cols-2" : ""}`}
-          >
-            <div className="flex min-h-0 items-center justify-center rounded-lg border bg-muted/30 p-2">
+          <div className="min-h-0 flex-1 rounded-lg border bg-muted/30 p-2">
+            <div
+              ref={sizer}
+              className="flex h-full w-full items-center justify-center"
+            >
               <div
-                ref={sizer}
-                className="flex h-full w-full items-center justify-center"
+                className="relative"
+                style={fit ? { width: fit.w, height: fit.h } : undefined}
               >
-                <div
-                  className="relative"
-                  style={fit ? { width: fit.w, height: fit.h } : undefined}
-                >
-                  <img
-                    src={image.url}
-                    alt={image.name}
-                    onLoad={(e) => {
-                      const el = e.currentTarget;
-                      setNatural({ w: el.naturalWidth, h: el.naturalHeight });
-                    }}
-                    className="block h-full w-full"
-                  />
-                  {fit &&
-                    boxes.map((line, i) => (
-                      <div
-                        key={i}
-                        className="absolute flex items-center justify-center overflow-hidden rounded-sm px-0.5 text-center leading-tight"
-                        style={{
-                          ...boxStyle(
-                            line,
-                            preparedRef.current?.width ?? 1,
-                            preparedRef.current?.height ?? 1,
-                            fit.h,
-                          ),
-                          background: line.bg,
-                          color: line.fg,
-                        }}
-                      >
-                        {line.text}
-                      </div>
-                    ))}
-                </div>
+                <img
+                  src={image.url}
+                  alt={image.name}
+                  onLoad={(e) => {
+                    const el = e.currentTarget;
+                    setNatural({ w: el.naturalWidth, h: el.naturalHeight });
+                  }}
+                  className="block h-full w-full"
+                />
+                {fit &&
+                  boxes.map((line, i) => (
+                    <div
+                      key={i}
+                      className="absolute flex items-center justify-center overflow-hidden rounded-sm px-0.5 text-center leading-tight"
+                      style={{
+                        ...boxStyle(
+                          line,
+                          preparedRef.current?.width ?? 1,
+                          preparedRef.current?.height ?? 1,
+                          fit.h,
+                        ),
+                        background: line.bg,
+                        color: line.fg,
+                      }}
+                    >
+                      {line.text}
+                    </div>
+                  ))}
               </div>
             </div>
-            {showText && (
-              <Textarea
-                readOnly
-                value={output}
-                placeholder={`图中文字的${languageLabel(target)}译文`}
-                aria-label="译文"
-                className="h-full min-h-40 resize-none text-base leading-relaxed"
-              />
-            )}
           </div>
           <div className="flex justify-end gap-2">
-            <Button
-              variant="ghost"
-              onClick={() => setShowText((v) => !v)}
-              aria-label={showText ? "隐藏译文栏" : "显示译文栏"}
-            >
-              {showText ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
-            </Button>
             <Button variant="ghost" onClick={() => picker.current?.click()}>
               <RefreshCwIcon /> 换一张
             </Button>
@@ -348,7 +317,7 @@ export function PhotoPane({
           <CardContent className="flex flex-col items-center gap-3 text-center">
             <CameraIcon className="size-10 text-muted-foreground" />
             <p className="text-muted-foreground">
-              拍下路牌、菜单或文档，识别其中的文字并翻译成{languageLabel(target)}
+              拍下路牌、菜单或文档，把图中的文字就地换成{languageLabel(target)}
             </p>
             <Button onClick={() => picker.current?.click()}>拍照或选择图片</Button>
             <span className="text-sm text-muted-foreground">也可以把图片拖到这里</span>
