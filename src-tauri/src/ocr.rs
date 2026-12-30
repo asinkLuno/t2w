@@ -53,25 +53,47 @@ fn decode_image(bytes: &[u8]) -> Result<RgbImage, OcrError> {
 }
 
 /// Runs OCR and joins the recognized lines, top to bottom, into one block.
-fn ocr_text(pipeline: &mut RapidOcr, image: &RgbImage) -> Result<String, OcrError> {
+/// One recognized text line and where it sits on the image, in original
+/// pixels — the frontend paints the translation over this quad.
+#[derive(serde::Serialize)]
+pub struct OcrLineBox {
+    pub bbox: [[f32; 2]; 4],
+    pub text: String,
+}
+
+/// Runs OCR and returns each recognized line with its bounding quad,
+/// top to bottom.
+fn ocr_lines(pipeline: &mut RapidOcr, image: &RgbImage) -> Result<Vec<OcrLineBox>, OcrError> {
     let output = pipeline.run_image(image)?;
-    let text = output
+    let lines = output
         .lines
         .iter()
-        .map(|line| line.text.trim())
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if text.is_empty() {
+        .map(|line| OcrLineBox {
+            bbox: line.bbox.points,
+            text: line.text.trim().to_owned(),
+        })
+        .filter(|line| !line.text.is_empty())
+        .collect::<Vec<_>>();
+    if lines.is_empty() {
         Err(OcrError::NoText)
     } else {
-        Ok(text)
+        Ok(lines)
     }
 }
 
-/// Recognizes text in a base64-encoded image, then streams the Hy-MT
-/// translation of that text. `image` is raw base64 of an image file;
-/// `target_lang` is the same full language name `translate` takes.
+/// One translated line streamed to the frontend: the original quad plus
+/// the text that replaces it on the image.
+#[derive(serde::Serialize)]
+struct TranslatedLine {
+    bbox: [[f32; 2]; 4],
+    text: String,
+}
+
+/// Recognizes text in a base64-encoded image line by line, then streams
+/// the Hy-MT translation of each line as one JSON object, so the frontend
+/// can paint every translation over its original box on the image.
+/// `image` is raw base64 of an image file; `target_lang` is the same full
+/// language name `translate` takes.
 #[tauri::command(async)]
 pub fn ocr_translate(
     app: AppHandle,
@@ -101,20 +123,27 @@ pub fn ocr_translate(
             .map_err(|e| e.to_string())?;
         *guard = Some(pipeline);
     }
-    let text = ocr_text(guard.as_mut().unwrap(), &rgb).map_err(|e| e.to_string())?;
+    let lines = ocr_lines(guard.as_mut().unwrap(), &rgb).map_err(|e| e.to_string())?;
     drop(guard);
 
-    engine
-        .0
-        .lock()
-        .unwrap()
+    let mut engine_guard = engine.0.lock().unwrap();
+    let translator = &mut engine_guard
         .as_mut()
         .ok_or("model not loaded: call model_load first")?
-        .translator
-        .translate(&lang, &text, |piece| {
-            let _ = on_token.send(piece.to_owned());
+        .translator;
+    for line in lines {
+        let mut translated = String::new();
+        translator
+            .translate(&lang, &line.text, |piece| translated.push_str(piece))
+            .map_err(|e| e.to_string())?;
+        let payload = serde_json::to_string(&TranslatedLine {
+            bbox: line.bbox,
+            text: translated,
         })
-        .map_err(|e| e.to_string())
+        .expect("TranslatedLine is plain data");
+        let _ = on_token.send(payload);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -135,6 +164,7 @@ mod tests {
 
     /// Full pipeline against the real ONNX models. Opt-in: set T2W_OCR_MODELS
     /// to a directory holding the four `ocr` package files.
+    /// to a directory holding the four `ocr` package files.
     #[test]
     fn recognizes_the_fixture_text() {
         let Some(dir) = std::env::var_os("T2W_OCR_MODELS").map(std::path::PathBuf::from)
@@ -147,12 +177,41 @@ mod tests {
             std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/ch_en_num.jpg"))
                 .unwrap();
         let image = decode_image(&bytes).unwrap();
-        let text = ocr_text(&mut pipeline, &image).unwrap();
-        assert!(text.contains("正品促销"), "got: {text}");
+        let lines = ocr_lines(&mut pipeline, &image).unwrap();
         assert!(
-            text.lines().count() > 3,
-            "got {} lines: {text}",
-            text.lines().count()
+            lines.iter().any(|l| l.text.contains("正品促销")),
+            "got: {:?}",
+            lines.iter().map(|l| &l.text).collect::<Vec<_>>()
+        );
+        assert!(lines.len() > 3, "got {} lines", lines.len());
+        let first = &lines[0].bbox;
+        let (min_x, max_x) = (
+            first.iter().map(|p| p[0]).fold(f32::MAX, f32::min),
+            first.iter().map(|p| p[0]).fold(f32::MIN, f32::max),
+        );
+        let (min_y, max_y) = (
+            first.iter().map(|p| p[1]).fold(f32::MAX, f32::min),
+            first.iter().map(|p| p[1]).fold(f32::MIN, f32::max),
+        );
+        assert!(
+            max_x > min_x && max_y > min_y,
+            "degenerate bbox: {first:?}"
+        );
+        assert!(max_x <= image.width() as f32 && max_y <= image.height() as f32);
+    }
+
+    /// The overlay protocol the frontend consumes: one JSON object per
+    /// translated line, carrying the original quad and the replacement text.
+    #[test]
+    fn translated_line_serializes_box_and_text() {
+        let line = TranslatedLine {
+            bbox: [[1.0, 2.0], [3.0, 2.0], [3.0, 4.0], [1.0, 4.0]],
+            text: "博物馆每天开放".into(),
+        };
+        let json = serde_json::to_string(&line).unwrap();
+        assert_eq!(
+            json,
+            r#"{"bbox":[[1.0,2.0],[3.0,2.0],[3.0,4.0],[1.0,4.0]],"text":"博物馆每天开放"}"#
         );
     }
 }
