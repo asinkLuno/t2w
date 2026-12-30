@@ -16,7 +16,6 @@ import {
   MoveVerticalIcon,
   XIcon,
   RefreshCwIcon,
-  ScanIcon,
   Undo2Icon,
   LoaderCircleIcon,
 } from "lucide-react";
@@ -422,46 +421,64 @@ export function PhotoPane({
                 )}
               </div>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+              {/* Fit modes as an icon-only segment: viewer controls, identical
+                on every screen size; the names live in title/aria. */}
+              <div
+                className="order-2 flex items-center gap-0.5 rounded-lg border bg-background p-0.5 sm:order-1"
+                role="group"
+                aria-label="视图缩放"
+              >
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="icon-sm"
                   className={mode === "width" ? "bg-accent" : ""}
+                  title="适应宽度"
+                  aria-label="适应宽度"
+                  aria-pressed={mode === "width"}
                   onClick={() => setMode("width")}
                 >
-                  <MoveHorizontalIcon /> 适应宽度
+                  <MoveHorizontalIcon />
                 </Button>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="icon-sm"
                   className={mode === "height" ? "bg-accent" : ""}
+                  title="适应高度"
+                  aria-label="适应高度"
+                  aria-pressed={mode === "height"}
                   onClick={() => setMode("height")}
                 >
-                  <MoveVerticalIcon /> 适应高度
+                  <MoveVerticalIcon />
                 </Button>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="icon-sm"
                   className={mode === "actual" ? "bg-accent" : ""}
+                  title="1:1 原始大小"
+                  aria-label="1:1 原始大小"
+                  aria-pressed={mode === "actual"}
                   onClick={() => setMode("actual")}
                 >
-                  <ScanIcon /> 1:1
+                  1:1
                 </Button>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="icon-sm"
                   className={mode === "both" ? "bg-accent" : ""}
+                  title="重置视图"
+                  aria-label="重置视图"
+                  aria-pressed={mode === "both"}
                   onClick={() => setMode("both")}
                 >
-                  <Undo2Icon /> 重置
+                  <Undo2Icon />
                 </Button>
               </div>
               {/* Run progress, between the fit controls and the actions.
                 OCR has no line-level signal, so until the backend announces
                 the line total this is a plain busy indicator. */}
               {busy && (
-                <div className="flex min-w-0 flex-1 items-center gap-3 px-2">
+                <div className="order-1 flex w-full min-w-0 items-center gap-3 px-2 sm:order-2 sm:w-auto sm:flex-1">
                   {progress ? (
                     <>
                       <Progress
@@ -482,19 +499,24 @@ export function PhotoPane({
               {/* Bare VT: the idle↔busy button swap (取消 mount + label change)
                 cross-fades this group; the image region above stays silent. */}
               <ViewTransition>
-                <div className="flex gap-2">
+                <div className="order-3 flex flex-1 items-center gap-2 sm:flex-none">
                   <Button
                     variant="ghost"
-                    onClick={() => picker.current?.click()}
+                    title="换一张" aria-label="换一张" onClick={() => picker.current?.click()}
                   >
-                    <RefreshCwIcon /> 换一张
+                    <RefreshCwIcon />
+                    <span className="hidden sm:inline">换一张</span>
                   </Button>
                   {busy && (
-                    <Button variant="ghost" onClick={cancelRun}>
-                      <XIcon /> 取消
+                    <Button
+                      variant="ghost"
+                      title="取消" aria-label="取消" onClick={cancelRun}
+                    >
+                      <XIcon />
+                      <span className="hidden sm:inline">取消</span>
                     </Button>
                   )}
-                  <Button onClick={run} disabled={busy}>
+                  <Button className="flex-1 sm:flex-none" onClick={run} disabled={busy}>
                     {busy ? "翻译中…" : "识别并翻译"}
                   </Button>
                 </div>
