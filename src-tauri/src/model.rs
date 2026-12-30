@@ -65,10 +65,9 @@ impl Variant {
     }
 }
 
-/// Hy-MT2 GGUF variants, one file each. The two repos have separate git
-/// histories, so each pins its own commit.
+/// The Tencent GGUF repo has its own git history, so the download pins a
+/// commit instead of a branch.
 const TENCENT_Q4_REV: &str = "ef1d40b8b315575d30d1eb6579996130b8fc0bb2";
-const TENCENT_2BIT_REV: &str = "847e42300577c8c827e18765da3ac347640d4551";
 
 /// PaddleOCR ONNX assets from RapidOCR, pinned to the master commit the
 /// upstream v3.9.0 tag shipped with — the revision that holds PP-OCRv6.
@@ -87,19 +86,6 @@ pub const VARIANTS: &[Variant] = &[
             file: "Hy-MT2-1.8B-Q4_K_M.gguf",
             size: 1_133_080_448,
             sha256: "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699",
-        }],
-    },
-    Variant {
-        key: "2bit",
-        label: "轻量版 · 2Bit",
-        kind: Kind::Translation,
-        assets: &[Asset {
-            repo: "Tencent-Hunyuan/Hy-MT2-1.8B-2Bit-GGUF",
-            revision: TENCENT_2BIT_REV,
-            source: "Hy-MT2-1.8B-2Bit.gguf",
-            file: "Hy-MT2-1.8B-2Bit.gguf",
-            size: 600_534_880,
-            sha256: "dcc33bbae9b28d923c8c76a64f6157840841d26f8774f3dfd770d5fabeeb1cd7",
         }],
     },
     Variant {
@@ -531,6 +517,17 @@ mod tests {
             assert!(files.contains(&name), "missing {name}");
         }
         assert_eq!(files.len(), 4, "unexpected extra OCR assets");
+    }
+
+    /// AngelSlim's "2Bit" GGUF uses a private tensor layout (65-byte blocks
+    /// per 256 elements) that no public llama.cpp can read, so the catalog
+    /// must not offer it.
+    #[test]
+    fn translation_catalog_stays_llamacpp_readable() {
+        assert!(
+            find_variant("2bit").is_none(),
+            "2Bit GGUF is AngelSlim-private; llama.cpp cannot load it"
+        );
     }
 
     #[test]
