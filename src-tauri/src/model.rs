@@ -65,8 +65,10 @@ impl Variant {
     }
 }
 
-/// Hy-MT2 GGUF variants, one file each.
-const TENCENT_REV: &str = "ef1d40b8b315575d30d1eb6579996130b8fc0bb2";
+/// Hy-MT2 GGUF variants, one file each. The two repos have separate git
+/// histories, so each pins its own commit.
+const TENCENT_Q4_REV: &str = "ef1d40b8b315575d30d1eb6579996130b8fc0bb2";
+const TENCENT_2BIT_REV: &str = "847e42300577c8c827e18765da3ac347640d4551";
 
 /// PaddleOCR ONNX assets from RapidOCR, pinned to the master commit the
 /// upstream v3.9.0 tag shipped with — the revision that holds PP-OCRv6.
@@ -80,7 +82,7 @@ pub const VARIANTS: &[Variant] = &[
         kind: Kind::Translation,
         assets: &[Asset {
             repo: "Tencent-Hunyuan/Hy-MT2-1.8B-GGUF",
-            revision: TENCENT_REV,
+            revision: TENCENT_Q4_REV,
             source: "Hy-MT2-1.8B-Q4_K_M.gguf",
             file: "Hy-MT2-1.8B-Q4_K_M.gguf",
             size: 1_133_080_448,
@@ -93,7 +95,7 @@ pub const VARIANTS: &[Variant] = &[
         kind: Kind::Translation,
         assets: &[Asset {
             repo: "Tencent-Hunyuan/Hy-MT2-1.8B-2Bit-GGUF",
-            revision: TENCENT_REV,
+            revision: TENCENT_2BIT_REV,
             source: "Hy-MT2-1.8B-2Bit.gguf",
             file: "Hy-MT2-1.8B-2Bit.gguf",
             size: 600_534_880,
